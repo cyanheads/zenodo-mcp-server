@@ -5,7 +5,7 @@
  */
 
 import { McpError } from '@cyanheads/mcp-ts-core/errors';
-import { createMockContext, getEnrichment } from '@cyanheads/mcp-ts-core/testing';
+import { createMockContext, getEnrichment, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { describe, expect, it } from 'vitest';
 import { getRecord } from '@/mcp-server/tools/definitions/get-record.tool.js';
 import { allToolDefinitions } from '@/mcp-server/tools/definitions/index.js';
@@ -24,6 +24,26 @@ describe('tool definition smoke test', () => {
       'zenodo_list_files',
       'zenodo_read_file',
       'zenodo_lookup_vocabulary',
+    ]);
+  });
+
+  it('returns the canonical resource-type identifier in both result surfaces', async () => {
+    const result = await runToolContract(lookupVocabulary, {
+      vocabulary: 'resource_types',
+      query: 'journal article',
+    });
+
+    expect(result.structuredContent).toMatchObject({
+      entries: [{ filter_value: 'publication-article' }],
+      truncated: false,
+      totalCount: 1,
+    });
+    expect(result.content).toEqual([
+      expect.objectContaining({
+        type: 'text',
+        text: expect.stringContaining('publication-article'),
+      }),
+      expect.objectContaining({ type: 'text', text: expect.stringContaining('**1 total**') }),
     ]);
   });
 

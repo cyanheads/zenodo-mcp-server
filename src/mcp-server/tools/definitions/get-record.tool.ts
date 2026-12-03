@@ -20,6 +20,7 @@ import { parseRecordRef, recordUrl } from '@/services/zenodo/identifiers.js';
 import type { ZenodoRecord } from '@/services/zenodo/types.js';
 import { getZenodoService } from '@/services/zenodo/zenodo-service.js';
 import { notOnZenodoMiss, recordMiss, TombstoneSchema } from '../record-miss.js';
+import { RightSchema, renderRights } from '../record-rights.js';
 import { hasLineBreak, inline, quoteBlock } from '../render.js';
 import { blankToUndefined, enumPreprocess } from '../schema-helpers.js';
 
@@ -52,6 +53,7 @@ const LIST_FIELDS = [
   'keywords',
   'funding',
   'related_identifiers',
+  'references',
   'communities',
   'dates',
   'locations',
@@ -133,6 +135,14 @@ const FundingSchema = z
     award_url: z.string().optional().describe('Award landing page URL.'),
   })
   .describe('One funding entry.');
+
+const ReferenceSchema = z
+  .object({
+    reference: z.string().describe('Bibliographic reference text as deposited.'),
+    identifier: z.string().optional().describe('Identifier for the cited work, when supplied.'),
+    scheme: z.string().optional().describe('Identifier scheme, when supplied.'),
+  })
+  .describe('One entry in the deposited bibliography.');
 
 const RelatedIdentifierSchema = z
   .object({
@@ -260,16 +270,9 @@ const RecordSchema = z
     keywords: z.array(z.string()).describe('First 50 subject keywords.'),
     keyword_count: z.number().describe('Total subject keywords.'),
     rights: z
-      .array(
-        z
-          .object({
-            id: z.string().optional().describe('License id (custom rights may lack one).'),
-            title: z.string().describe('License or rights title.'),
-            url: z.string().optional().describe('License URL.'),
-          })
-          .describe('One license or rights statement.'),
-      )
+      .array(RightSchema)
       .describe('Licenses and rights. Files carry the deposit’s license.'),
+    copyright: z.string().optional().describe('Standalone copyright statement, when deposited.'),
     access: z
       .object({
         status: z
@@ -292,6 +295,16 @@ const RecordSchema = z
     funding_count: z.number().describe('Total funding entries.'),
     related_identifiers: z.array(RelatedIdentifierSchema).describe('First 50 related identifiers.'),
     related_identifier_count: z.number().describe('Total related identifiers.'),
+    references: z
+      .array(ReferenceSchema)
+      .optional()
+      .describe(
+        'First 50 deposited bibliography entries, in order. Absent when none were deposited.',
+      ),
+    reference_count: z
+      .number()
+      .optional()
+      .describe('Total bibliography entries when the record has references.'),
     code_repository: z
       .string()
       .optional()
@@ -447,6 +460,10 @@ const WindowSchema = z
       .array(FundingSchema)
       .optional()
       .describe('Up to 50 funding entries starting at offset. Present when field is funding.'),
+    references: z
+      .array(ReferenceSchema)
+      .optional()
+      .describe('Up to 50 bibliography entries starting at offset when field is references.'),
     related_identifiers: z
       .array(RelatedIdentifierSchema)
       .optional()
@@ -536,6 +553,8 @@ function listPage(
       return page(record.keywords, LIST_CAP, (keywords) => ({ keywords }));
     case 'funding':
       return page(record.funding, LIST_CAP, (funding) => ({ funding }));
+    case 'references':
+      return page(record.references, LIST_CAP, (references) => ({ references }));
     case 'related_identifiers':
       return page(record.related_identifiers, LIST_CAP, (related_identifiers) => ({
         related_identifiers,
@@ -708,11 +727,18 @@ function toRecordView(record: ZenodoRecord, latestRecid: string | undefined): Re
     keywords: record.keywords.slice(0, LIST_CAP),
     keyword_count: record.keywords.length,
     rights: record.rights,
+    ...(record.copyright ? { copyright: record.copyright } : {}),
     access: record.access,
     funding: record.funding.slice(0, LIST_CAP),
     funding_count: record.funding.length,
     related_identifiers: record.related_identifiers.slice(0, LIST_CAP),
     related_identifier_count: record.related_identifiers.length,
+    ...(record.references.length
+      ? {
+          references: record.references.slice(0, LIST_CAP),
+          reference_count: record.references.length,
+        }
+      : {}),
     ...(record.code_repository ? { code_repository: record.code_repository } : {}),
     communities: record.communities.slice(0, COMMUNITIES_CAP),
     community_count: record.communities.length,
@@ -778,6 +804,13 @@ function renderFunding(f: z.infer<typeof FundingSchema>): string[] {
     );
   }
   return lines;
+}
+
+function renderReference(entry: z.infer<typeof ReferenceSchema>): string {
+  const parts = [quoteBlock(entry.reference, 'Reference:')];
+  if (entry.identifier) parts.push(`Identifier: ${escapeMarkdownInline(entry.identifier)}`);
+  if (entry.scheme) parts.push(`Scheme: ${escapeMarkdownInline(entry.scheme)}`);
+  return parts.join('\n');
 }
 
 function renderRelated(x: z.infer<typeof RelatedIdentifierSchema>): string {
@@ -850,6 +883,7 @@ function renderWindow(w: Window): string[] {
   if (w.contributors) lines.push(...w.contributors.map(renderPerson));
   if (w.keywords) lines.push(`**Keywords:** ${w.keywords.map(inline).join('; ')}`);
   if (w.funding) lines.push(...w.funding.flatMap(renderFunding));
+  if (w.references) lines.push(...w.references.map(renderReference));
   if (w.related_identifiers) lines.push(...w.related_identifiers.map(renderRelated));
   if (w.communities) lines.push(`**Communities:** ${renderCommunities(w.communities)}`);
   if (w.dates) lines.push(...w.dates.map(renderDate));
@@ -860,7 +894,7 @@ function renderWindow(w: Window): string[] {
 export const getRecord = tool('zenodo_get_record', {
   title: 'Get a Zenodo record',
   description:
-    'Resolve one Zenodo deposit from a record id, a Zenodo DOI (10.5281/zenodo.N), a concept DOI or concept record id (resolves to the latest version), another DOI deposited on Zenodo, or a zenodo.org or doi.org URL, and return its full metadata: description, creators with ORCIDs and ROR affiliations, license, access and embargo, funding and grants, related identifiers, communities, depositor-supplied dates and locations, record timestamps, version position, usage counts, and the first 25 files. Optionally includes a formatted citation. Long text and lists are cut at display caps with their totals reported; every cut except the file list (paged with zenodo_list_files) is listed in continuations with a cursor and the record id it is bound to, and passing both back returns the next window of that field (8,000 characters of text, or the next page of entries) in place of the record. A miss (an unknown id, a deleted record with its removal tombstone, restricted metadata, or a DOI not registered on Zenodo) returns found: false with guidance instead of an error.',
+    'Resolve one Zenodo deposit from a record id, a Zenodo DOI (10.5281/zenodo.N), a concept DOI or concept record id (resolves to the latest version), another DOI deposited on Zenodo, or a zenodo.org or doi.org URL, and return its full metadata: description, creators with ORCIDs and ROR affiliations, rights terms and copyright, access and embargo, funding and grants, related identifiers, deposited references, communities, depositor-supplied dates and locations, record timestamps, version position, usage counts, and the first 25 files. Optionally includes a formatted citation. Long text and lists are cut at display caps with their totals reported; every cut except the file list (paged with zenodo_list_files) is listed in continuations with a cursor and the record id it is bound to, and passing both back returns the next window of that field (8,000 characters of text, or the next page of entries) in place of the record. A miss (an unknown id, a deleted record with its removal tombstone, restricted metadata, or a DOI not registered on Zenodo) returns found: false with guidance instead of an error.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     id: z
@@ -869,7 +903,7 @@ export const getRecord = tool('zenodo_get_record', {
       .min(1)
       .max(500)
       .describe(
-        'The deposit to resolve: a record id (22705923), a Zenodo DOI (10.5281/zenodo.22705923, doi: prefix and any case accepted), a concept DOI or concept record id such as 10.5281/zenodo.591564 (resolves to the latest version), another DOI registered to a Zenodo record, or a zenodo.org/records or doi.org URL.',
+        'The deposit to resolve: a record id (22705923), a Zenodo DOI (10.5281/zenodo.22705923, doi: prefix and any case accepted), a concept DOI or concept record id such as 10.5281/zenodo.591564 (resolves to the latest version), another DOI registered to a Zenodo record, or a zenodo.org or doi.org URL. Zenodo latest-version links select the latest release.',
       ),
     citation_style: z
       .preprocess(enumPreprocess(CITATION_STYLES), z.enum(CITATION_STYLES).optional())
@@ -893,7 +927,7 @@ export const getRecord = tool('zenodo_get_record', {
       .enum(['version', 'concept_to_latest', 'external_doi'])
       .optional()
       .describe(
-        'How the record was reached: a version id, a concept id resolved to the latest version, or a non-Zenodo DOI. Present when found.',
+        'How the record was reached: a version id or latest-version link, a concept id resolved to the latest version, or a non-Zenodo DOI. Present when found.',
       ),
     miss_kind: z
       .enum(['not_found', 'deleted', 'restricted', 'not_on_zenodo'])
@@ -993,27 +1027,20 @@ export const getRecord = tool('zenodo_get_record', {
     const service = getZenodoService();
     const inputKind = ref.inputKind;
 
-    let record: ZenodoRecord;
-    let resolvedFrom: 'version' | 'concept_to_latest' | 'external_doi';
-    if (ref.kind === 'external_doi') {
-      const resolution = await service.resolveDoi(ref.doi, ref.strippedDoi, ctx);
-      if (resolution.status === 'not_on_zenodo') {
-        return {
-          found: false,
-          input_kind: inputKind,
-          ...notOnZenodoMiss(ref.strippedDoi ?? ref.doi),
-        };
-      }
-      record = resolution.record;
-      resolvedFrom = 'external_doi';
-    } else {
-      const lookup = await service.getRecord(ref.recid, ctx);
-      if (lookup.status !== 'found') {
-        return { found: false, input_kind: inputKind, ...recordMiss(ref.recid, lookup) };
-      }
-      record = lookup.record;
-      resolvedFrom = record.concept_recid === ref.recid ? 'concept_to_latest' : 'version';
+    const lookup = await service.resolveRecord(ref, ctx);
+    if (lookup.status === 'not_on_zenodo') {
+      return { found: false, input_kind: inputKind, ...notOnZenodoMiss(lookup.doi) };
     }
+    if (lookup.status !== 'found') {
+      return { found: false, input_kind: inputKind, ...recordMiss(lookup.recid, lookup) };
+    }
+    const { record } = lookup;
+    const resolvedFrom: 'version' | 'concept_to_latest' | 'external_doi' =
+      ref.kind === 'external_doi'
+        ? 'external_doi'
+        : ref.kind === 'recid' && record.concept_recid === ref.recid
+          ? 'concept_to_latest'
+          : 'version';
 
     const opened = cursor && openWindow(record, cursor);
     if (typeof opened === 'string') throw ctx.fail('invalid_cursor', opened);
@@ -1123,15 +1150,9 @@ export const getRecord = tool('zenodo_get_record', {
         `**Access:** ${inline(a.status)}${a.record ? `, record ${inline(a.record)}` : ''}${a.files ? `, files ${inline(a.files)}` : ''}; embargo active: ${a.embargo_active}${a.embargo_until ? `, until ${inline(a.embargo_until)}` : ''}${a.embargo_reason ? `, reason: ${inline(a.embargo_reason)}` : ''}`,
       );
       if (r.rights.length) {
-        lines.push(
-          `**Rights:** ${r.rights
-            .map(
-              (x) =>
-                `${inline(x.title)}${x.id ? ` (${inline(x.id)})` : ''}${x.url ? ` ${inline(x.url)}` : ''}`,
-            )
-            .join('; ')}`,
-        );
+        lines.push(`**Rights:** ${renderRights(r.rights).text}`);
       }
+      if (r.copyright) lines.push(quoteBlock(r.copyright, '**Copyright:**'));
       if (r.stats) {
         const s = r.stats;
         lines.push(
@@ -1177,6 +1198,12 @@ export const getRecord = tool('zenodo_get_record', {
         );
       }
 
+      if (r.references)
+        lines.push(
+          '',
+          `### References (${r.reference_count})`,
+          ...r.references.map(renderReference),
+        );
       if (r.description) {
         lines.push(
           '',

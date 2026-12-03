@@ -6,15 +6,23 @@
  * @module tests/mcp-server/tools/paging.test
  */
 
-import { describe, expect, it } from 'vitest';
+import { createMockContext } from '@cyanheads/mcp-ts-core/testing';
+import { describe, expect, it, vi } from 'vitest';
 import {
   applyCap,
+  applyListCap,
   hasMorePages,
   PAGE_SIZE_CAP,
   RESULT_WINDOW,
   reachableHits,
   windowRejection,
 } from '@/mcp-server/tools/paging.js';
+
+const { add } = vi.hoisted(() => ({ add: vi.fn() }));
+vi.mock('@cyanheads/mcp-ts-core/utils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@cyanheads/mcp-ts-core/utils')>()),
+  createCounter: () => ({ add }),
+}));
 
 describe('the 10,000-hit result window', () => {
   it('pins the window and the page-size cap', () => {
@@ -100,5 +108,24 @@ describe('applyCap', () => {
       applied: 65_536,
       capNote: 'max_bytes 65537 is capped at 65536 per call',
     });
+  });
+});
+
+describe('applyListCap', () => {
+  it('logs and counts a clamp once and skips an exact-cap count', () => {
+    const ctx = createMockContext();
+    const log = vi.spyOn(ctx.log, 'info');
+
+    expect(applyListCap(ctx, 'size', 2_000, 2_000)).toEqual({ applied: 2_000 });
+    expect(applyListCap(ctx, 'size', 10_001, 2_000)).toEqual({
+      applied: 2_000,
+      capNote: 'size 10001 is capped at 2000 per call',
+    });
+    expect(log).toHaveBeenCalledExactlyOnceWith('List count capped', {
+      parameter: 'size',
+      requested: 10_001,
+      applied: 2_000,
+    });
+    expect(add).toHaveBeenCalledExactlyOnceWith(1, { parameter: 'size' });
   });
 });

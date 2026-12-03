@@ -80,3 +80,4 @@ docs/idea.md
 .agents/
 .mcpregistry_github_token
 .mcpregistry_registry_token
+.vitest/

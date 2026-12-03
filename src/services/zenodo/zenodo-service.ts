@@ -6,9 +6,14 @@
  * @module services/zenodo/zenodo-service
  */
 
-import type { Context } from '@cyanheads/mcp-ts-core';
+import { type Context, z } from '@cyanheads/mcp-ts-core';
 import type { AppConfig } from '@cyanheads/mcp-ts-core/config';
-import { validationError } from '@cyanheads/mcp-ts-core/errors';
+import {
+  JsonRpcErrorCode,
+  McpError,
+  serviceUnavailable,
+  validationError,
+} from '@cyanheads/mcp-ts-core/errors';
 import { getServerConfig } from '@/config/server-config.js';
 import { TtlLruCache } from './cache.js';
 import {
@@ -28,6 +33,7 @@ import {
   type FunderRef,
   foldDoiCase,
   hasDotSegment,
+  type RecordRef,
 } from './identifiers.js';
 import {
   normalizeAward,
@@ -75,6 +81,34 @@ const JSON_ACCEPT = 'application/json';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
+
+/** A verified communities page size and the OpenSearch result window. */
+const COMMUNITY_TITLE_PAGE_SIZE = 250;
+const COMMUNITY_RESULT_WINDOW = 10_000;
+
+const CommunityTitlePageSchema = z.object({
+  hits: z.array(
+    z.object({
+      id: z.string().min(1),
+      slug: z.string().min(1),
+      metadata: z.object({ title: z.string().trim().min(1) }),
+    }),
+  ),
+  total: z.int().min(0),
+});
+const CommunityTitleResponseSchema = z.object({ hits: CommunityTitlePageSchema });
+type CommunityTitlePage = z.output<typeof CommunityTitlePageSchema>;
+
+type CommunityTitleMatch =
+  | { kind: 'exact'; community: Pick<CommunityEntry, 'slug' | 'uuid'> }
+  | { kind: 'ambiguous' | 'incomplete' | 'missing' };
+
+function isUpstreamUnavailable(error: unknown): error is McpError {
+  return (
+    error instanceof McpError &&
+    (error.code === JsonRpcErrorCode.ServiceUnavailable || error.code === JsonRpcErrorCode.Timeout)
+  );
+}
 
 /** InvenioRDM indexes at most 256 characters in the exact DOI keyword field. */
 const DOI_KEYWORD_LIMIT = 256;
@@ -131,6 +165,11 @@ export type SearchResult = SearchPage & { q?: string };
 
 /** Outcome of resolving a non-Zenodo DOI through search. */
 export type DoiResolution = { record: ZenodoRecord; status: 'found' } | { status: 'not_on_zenodo' };
+
+/** A resolved record, a recid lookup outcome, or an unmatched DOI. */
+type RecordResolution =
+  | (RecordLookup & { recid: string; latestOf?: string })
+  | { status: 'not_on_zenodo'; doi: string };
 
 /** Zenodo REST API client with process-local caching. */
 export class ZenodoService {
@@ -205,6 +244,35 @@ export class ZenodoService {
     return lookup;
   }
 
+  /** Resolves a parsed reference without trusting a DOI's numeric suffix or fetching its URL. */
+  async resolveRecord(ref: RecordRef, ctx: Context): Promise<RecordResolution> {
+    if (ref.kind === 'external_doi') {
+      const result = await this.resolveDoi(ref.doi, ref.strippedDoi, ctx);
+      return result.status === 'found'
+        ? { ...result, recid: result.record.recid }
+        : { status: 'not_on_zenodo', doi: ref.strippedDoi ?? ref.doi };
+    }
+    if (ref.kind === 'latest') {
+      const recid = await this.latestRecid(ref.recid, ctx);
+      if (!recid) return { status: 'not_found', recid: ref.recid, latestOf: ref.recid };
+      const lookup = await this.getRecord(recid, ctx);
+      return lookup.status === 'not_found'
+        ? { ...lookup, recid, latestOf: ref.recid }
+        : { ...lookup, recid };
+    }
+
+    const { recid } = ref;
+    const lookup = await this.getRecord(recid, ctx);
+    if (ref.doi && lookup.status === 'found') {
+      const wanted = foldDoiCase(ref.doi);
+      const { doi, concept_doi: conceptDoi } = lookup.record;
+      if (![doi, conceptDoi].some((candidate) => candidate && foldDoiCase(candidate) === wanted)) {
+        return { status: 'not_on_zenodo', doi: ref.doi };
+      }
+    }
+    return { ...lookup, recid };
+  }
+
   /**
    * Resolves a DOI through record search with `all_versions=true` (a superseded
    * version's DOI misses without it). When the as-given DOI misses and a form with
@@ -274,7 +342,7 @@ export class ZenodoService {
    * `record_unavailable` would misdescribe them.
    */
   async latestRecid(recid: string, ctx: Context): Promise<string | undefined> {
-    const cacheKey = `concept/${recid}`;
+    const cacheKey = `latest/${recid}`;
     const cached = this.#cache.get<string>(cacheKey);
     if (cached) return cached;
     const latest = await this.#http.request(
@@ -291,8 +359,11 @@ export class ZenodoService {
       },
       async (res) => {
         await discardBody(res);
-        if (res.status === 404) return;
-        return /\/records\/(\d+)/.exec(res.headers.get('location') ?? '')?.[1];
+        const location = res.headers.get('location');
+        if (res.status === 404 || !location) return;
+        const target = URL.parse(location, 'https://zenodo.org');
+        if (target?.origin !== 'https://zenodo.org') return;
+        return /^\/(?:api\/)?records\/(\d+)\/?$/.exec(target.pathname)?.[1];
       },
       ctx,
     );
@@ -478,6 +549,97 @@ export class ZenodoService {
     return lower === slugOrId ? undefined : this.#fetchCommunity(lower, ctx);
   }
 
+  /** Confirms a unique exact title over every candidate Zenodo makes reachable. */
+  async findCommunityByTitle(title: string, ctx: Context): Promise<CommunityTitleMatch> {
+    const expected = title.trim().toLowerCase();
+    const clause = `metadata.title:${quoteValue(title)}`;
+    const seen = new Set<string>();
+    let total: number | undefined;
+    let match: Pick<CommunityEntry, 'slug' | 'uuid'> | undefined;
+    for (let page = 1; ; page++) {
+      ctx.signal.throwIfAborted();
+      const result = await this.#fetchCommunityTitlePage(clause, page, ctx);
+      if (!result) return { kind: 'incomplete' };
+      total ??= result.total;
+      if (
+        total > COMMUNITY_RESULT_WINDOW ||
+        result.total !== total ||
+        result.hits.length !== Math.min(COMMUNITY_TITLE_PAGE_SIZE, total - seen.size)
+      )
+        return { kind: 'incomplete' };
+
+      for (const entry of result.hits) {
+        if (seen.has(entry.id)) return { kind: 'incomplete' };
+        seen.add(entry.id);
+        if (entry.metadata.title.toLowerCase() !== expected) continue;
+        if (match) return { kind: 'ambiguous' };
+        match = { slug: entry.slug, uuid: entry.id };
+      }
+      if (seen.size === total)
+        return match ? { kind: 'exact', community: match } : { kind: 'missing' };
+    }
+  }
+
+  /** The title lookup needs an explicit count and intact rows to establish uniqueness. */
+  async #fetchCommunityTitlePage(
+    clause: string,
+    page: number,
+    ctx: Context,
+  ): Promise<CommunityTitlePage | undefined> {
+    const cacheKey = `community-title/${page}/${clause}`;
+    const cached = this.#cache.get<CommunityTitlePage>(cacheKey);
+    if (cached) return cached;
+    const raw = await this.#http
+      .request(
+        this.#jsonRequest(
+          '/communities',
+          JSON_ACCEPT,
+          'general',
+          'other',
+          [200],
+          'searchVocabulary',
+          [
+            ['q', clause],
+            ['page', String(page)],
+            ['size', String(COMMUNITY_TITLE_PAGE_SIZE)],
+          ],
+        ),
+        (res) => readJson<unknown>(res),
+        ctx,
+      )
+      .catch((error: unknown) => {
+        ctx.signal.throwIfAborted();
+        if (!isUpstreamUnavailable(error)) throw error;
+        throw serviceUnavailable(
+          'Zenodo could not complete the community title lookup.',
+          { reason: 'community_lookup_unavailable' },
+          { cause: error },
+        );
+      });
+    const parsed = CommunityTitleResponseSchema.safeParse(raw);
+    if (!parsed.success) return;
+    const result = parsed.data.hits;
+    this.#cache.set(cacheKey, result, HOUR);
+    return result;
+  }
+
+  /** Ranked recovery hints are optional when Zenodo cannot serve them. */
+  async suggestCommunities(query: string, ctx: Context): Promise<CommunityEntry[] | undefined> {
+    try {
+      const page = await this.searchVocabulary('communities', { query, page: 1, size: 5 }, ctx);
+      if (page.vocabulary !== 'communities') throw new Error('Expected communities vocabulary');
+      return page.entries;
+    } catch (error) {
+      ctx.signal.throwIfAborted();
+      if (
+        isUpstreamUnavailable(error) ||
+        (error instanceof McpError && error.code === JsonRpcErrorCode.RateLimited)
+      )
+        return;
+      throw error;
+    }
+  }
+
   /** Validates a ROR id against Zenodo's funder vocabulary. Misses are cached. */
   getFunder(ror: string, ctx: Context): Promise<FunderEntry | undefined> {
     return this.#cachedLookup(`funder/${ror}`, () =>
@@ -539,7 +701,6 @@ export class ZenodoService {
     if (params.query) query.push(['q', escapeVocabularyQuery(params.query)]);
     if (vocabulary === 'awards' && params.funderRor) query.push(['funders', params.funderRor]);
     query.push(['page', String(params.page)], ['size', String(params.size)]);
-
     const cacheKey = `vocab/${vocabulary}/${JSON.stringify(query)}`;
     const cached = this.#cache.get<VocabularyPage>(cacheKey);
     if (cached) return cached;
@@ -599,7 +760,6 @@ export class ZenodoService {
     const latest = this.#cache.get<string>(`concept/${recid}`);
     if (!latest) return;
     const record = this.#cache.get<ZenodoRecord>(`record/${latest}`);
-    // `concept/{recid}` also holds latest-of-series for version ids; only a concept id may redirect.
     return record?.concept_recid === recid ? record : undefined;
   }
 

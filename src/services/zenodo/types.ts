@@ -100,6 +100,7 @@ export interface RawRecord {
   metadata?: {
     additional_descriptions?: { description?: string; type?: RawVocabRef }[];
     contributors?: RawCreator[];
+    copyright?: string;
     creators?: RawCreator[];
     dates?: { date?: string; description?: string; type?: RawVocabRef }[];
     description?: string;
@@ -107,6 +108,7 @@ export interface RawRecord {
     locations?: { features?: RecordLocation[] };
     publication_date?: string;
     publisher?: string;
+    references?: (RawIdentifier & { reference: string })[];
     related_identifiers?: {
       identifier?: string;
       relation_type?: RawVocabRef;
@@ -114,7 +116,13 @@ export interface RawRecord {
       scheme?: string;
     }[];
     resource_type?: RawVocabRef;
-    rights?: { id?: string; props?: { url?: string }; title?: RawI18n }[];
+    rights?: {
+      description?: RawI18n;
+      id?: string;
+      link?: string;
+      props?: { url?: string };
+      title?: RawI18n;
+    }[];
     subjects?: { subject?: string }[];
     title?: string;
     version?: string;
@@ -282,6 +290,7 @@ export interface ZenodoRecord {
   concept_doi?: string;
   concept_recid?: string;
   contributors: Person[];
+  copyright?: string;
   created?: string;
   creators: Person[];
   dates: RecordDate[];
@@ -301,10 +310,11 @@ export interface ZenodoRecord {
   publication_date?: string;
   publisher?: string;
   recid: string;
+  references: { reference: string; identifier?: string; scheme?: string }[];
   related_identifiers: RelatedIdentifier[];
   resource_type?: { id: string; title?: string };
   revision?: number;
-  rights: { id?: string; title: string; url?: string }[];
+  rights: { description?: string; id?: string; title: string; url?: string }[];
   stats?: { all_versions: UsageCounts; this_version: UsageCounts };
   title: string;
   updated?: string;

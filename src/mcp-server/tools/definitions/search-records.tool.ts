@@ -32,8 +32,9 @@ import {
 import { RESOURCE_TYPE_IDS, resolveResourceTypeId } from '@/services/zenodo/resource-types.js';
 import { getZenodoService } from '@/services/zenodo/zenodo-service.js';
 import {
-  applyCap,
+  applyListCap,
   hasMorePages,
+  listCount,
   PAGE_SIZE_CAP,
   RESULT_WINDOW,
   reachableHits,
@@ -338,7 +339,7 @@ export const searchRecords = tool('zenodo_search_records', {
     community: z
       .preprocess(blankToUndefined, z.string().max(200).optional())
       .describe(
-        'One community: its slug, UUID, or zenodo.org/communities/<slug> URL. Find slugs with zenodo_lookup_vocabulary (vocabulary: communities).',
+        'One community: its slug, UUID, zenodo.org/communities/<slug> URL, or exact display title (ignoring case). Find a slug with zenodo_lookup_vocabulary (vocabulary: communities) when a title is ambiguous.',
       ),
     funder: z
       .preprocess(blankToUndefined, z.string().max(200).optional())
@@ -428,13 +429,9 @@ export const searchRecords = tool('zenodo_search_records', {
       .describe(
         'Result page, starting at 1. Only the first 10,000 matches are reachable, so the last reachable page is 10,000 ÷ size rounded up (400 at size 25).',
       ),
-    size: z
-      .number()
-      .int()
-      .min(1)
-      .max(10_000)
-      .default(10)
-      .describe('Results per page, at most 25 per call; larger values return 25.'),
+    size: listCount(PAGE_SIZE_CAP, 10).describe(
+      `Results per page, up to ${PAGE_SIZE_CAP}. By default, a larger size is served at the cap.`,
+    ),
   }),
   output: z.object({
     total: z.number().describe('Exact number of matching records.'),
@@ -533,9 +530,16 @@ export const searchRecords = tool('zenodo_search_records', {
     {
       reason: 'unknown_community',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'community resolves to no Zenodo community',
+      when: 'community resolves to no identifier or to a title that cannot be confirmed as unique',
       recovery:
         'Find the community’s slug with zenodo_lookup_vocabulary (vocabulary: communities), then pass it as community.',
+    },
+    {
+      reason: 'community_lookup_unavailable',
+      code: JsonRpcErrorCode.ServiceUnavailable,
+      when: 'Zenodo could not complete a community title lookup',
+      thrownBy: 'service',
+      recovery: 'Retry the title lookup later, or pass a known community slug as community.',
     },
     {
       reason: 'unknown_funder',
@@ -578,7 +582,7 @@ export const searchRecords = tool('zenodo_search_records', {
 
   async handler(input, ctx) {
     const sort = input.sort ?? (input.query ? 'bestmatch' : 'newest');
-    const { applied: size, capNote } = applyCap('size', input.size, PAGE_SIZE_CAP);
+    const { applied: size, capNote } = applyListCap(ctx, 'size', input.size, PAGE_SIZE_CAP);
     ctx.enrich({
       truncated: false,
       shown: 0,
@@ -598,6 +602,12 @@ export const searchRecords = tool('zenodo_search_records', {
     }
     const filtered = Q_FILTERS.some((name) => input[name] !== undefined);
     const sentQuery = queryAsSent(input.query, filtered);
+    if (filtered && input.query && !sentQuery) {
+      throw ctx.fail(
+        'query_syntax',
+        'The query contains no search term after removing standalone operators. Add a search term, or omit query to browse with filters only.',
+      );
+    }
     const syntaxError = sentQuery ? querySyntaxError(sentQuery) : undefined;
     const midWordRegexes: string[] = [];
     const engine = engineFailure(input.query ?? '', sentQuery, filtered, syntaxError, (span) =>
@@ -645,16 +655,44 @@ export const searchRecords = tool('zenodo_search_records', {
     const service = getZenodoService();
 
     let communityId: string | undefined;
+    let resolvedCommunitySlug: string | undefined;
     if (input.community) {
       const ref = parseCommunityRef(input.community);
       const community = ref ? await service.getCommunity(ref, ctx) : undefined;
-      if (!community) {
+      if (community) communityId = community.uuid;
+      else if (
+        /\p{L}|\p{N}/u.test(input.community) &&
+        !/^(?:[a-z][a-z0-9+.-]*:\/\/|(?:www\.)?zenodo\.org\/)/iu.test(input.community)
+      ) {
+        const title = await service.findCommunityByTitle(input.community, ctx);
+        if (title.kind === 'exact') {
+          communityId = title.community.uuid;
+          resolvedCommunitySlug = title.community.slug;
+        } else {
+          const suggestions = await service.suggestCommunities(input.community, ctx);
+          const ranked = suggestions
+            ?.slice(0, 5)
+            .filter((entry) => entry.slug)
+            .map((entry) => (entry.title ? `${entry.slug} (${entry.title})` : entry.slug));
+          const suggestionText = !ranked
+            ? ' Community suggestions are temporarily unavailable.'
+            : ranked.length
+              ? ` Suggested communities: ${inline(ranked.join('; '))}.`
+              : '';
+          const reason =
+            title.kind === 'ambiguous'
+              ? 'More than one Zenodo community has that exact title.'
+              : title.kind === 'incomplete'
+                ? 'The available search results do not establish a unique exact title.'
+                : 'No Zenodo community has that exact title.';
+          throw ctx.fail('unknown_community', `${reason}${suggestionText}`);
+        }
+      } else {
         throw ctx.fail(
           'unknown_community',
           `No Zenodo community matches "${inline(input.community)}" as a slug, UUID, or community URL.`,
         );
       }
-      communityId = community.uuid;
     }
 
     let funderRor: string | undefined;
@@ -709,6 +747,9 @@ export const searchRecords = tool('zenodo_search_records', {
       notice.push(
         `Zenodo read ${midWordRegexes.map((span) => JSON.stringify(span)).join(', ')} as regular expression syntax opened inside a word. To search the DOI field, use one quoted clause per DOI, for example doi:"10.5281/zenodo.4321561" OR doi:"10.5281/zenodo.22705923", and compare the returned DOIs. For exact DOI resolution use zenodo_get_record. Escape a literal / as \\/.`,
       );
+    }
+    if (resolvedCommunitySlug) {
+      notice.push(`Resolved the community title to slug "${resolvedCommunitySlug}".`);
     }
     if (total === 0) {
       notice.push('No records matched.');
@@ -775,8 +816,9 @@ export const searchRecords = tool('zenodo_search_records', {
         `Showing ${result.hits.length} of ${reachable.toLocaleString('en-US')}${capNote ? ` (${capNote})` : ''}; call again with page ${input.page + 1}.`,
       );
       ctx.enrich.truncated({ shown: result.hits.length, cap: size, guidance: notice.join(' ') });
-    } else if (notice.length) {
-      ctx.enrich.notice(notice.join(' '));
+    } else {
+      if (capNote) notice.push(`${capNote}.`);
+      if (notice.length) ctx.enrich.notice(notice.join(' '));
     }
 
     return {

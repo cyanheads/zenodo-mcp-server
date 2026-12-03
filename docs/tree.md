@@ -1,6 +1,6 @@
 # zenodo-mcp-server - Directory Structure
 
-Generated on: 2026-11-21 18:09:03
+Generated on: 2026-12-03 11:26:56
 
 ```text
 zenodo-mcp-server/
@@ -156,6 +156,7 @@ zenodo-mcp-server/
 │   │       │   └── search-records.tool.ts
 │   │       ├── paging.ts
 │   │       ├── record-miss.ts
+│   │       ├── record-rights.ts
 │   │       ├── render.ts
 │   │       └── schema-helpers.ts
 │   ├── services/
@@ -215,7 +216,9 @@ zenodo-mcp-server/
 │   │       │   ├── list-versions.tool.test.ts
 │   │       │   ├── lookup-vocabulary.tool.test.ts
 │   │       │   ├── read-file.tool.test.ts
+│   │       │   ├── record-identities.test.ts
 │   │       │   └── search-records.tool.test.ts
+│   │       ├── list-count-schema.test.ts
 │   │       ├── paging.test.ts
 │   │       ├── render.test.ts
 │   │       └── schema-helpers.test.ts
@@ -227,6 +230,7 @@ zenodo-mcp-server/
 │   │       ├── html-to-text.test.ts
 │   │       ├── http.test.ts
 │   │       ├── identifiers.test.ts
+│   │       ├── normalize.test.ts
 │   │       ├── query-builder.test.ts
 │   │       ├── resource-types.test.ts
 │   │       ├── text-preview.test.ts

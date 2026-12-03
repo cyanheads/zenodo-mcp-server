@@ -16,7 +16,7 @@ Use Zenodo for deposited research datasets, archived software releases, and publ
 | Needed identity | Where to obtain it |
 |:--|:--|
 | A particular release's record ID | A search hit, the resolved record from `zenodo_get_record`, or a version entry from `zenodo_list_versions` |
-| A deposit's version series | The concept ID or concept DOI returned with its record or version history |
+| A deposit's version series | The concept ID or concept DOI returned with its record or version history. Zenodo latest-version URLs also select the current release. |
 | A community, funder, award, license, or resource type filter | The matching `zenodo_lookup_vocabulary` entry: use its `filter_value` for its named `filter_param` |
 | A top-level file key | A manifest entry from `zenodo_list_files` |
 | A metadata continuation | A `zenodo_get_record` continuation: preserve its cursor and accompanying record ID together |
@@ -37,9 +37,9 @@ Resolve the cited artifact or discover candidates → select the relevant versio
 
 **Recover a cited artifact.** Resolve the cited artifact DOI with `zenodo_get_record`. When you have the paper DOI, search with `related_identifier` and `all_versions: true`, then inspect each candidate’s relation type. A citation and a supplement can link to the same paper. Use title or topic discovery when the paper provides no usable identifier. Compare the resolved record with the citation and consult `zenodo_list_versions` when release selection needs evidence. Read the selected release's documentation, citation file, or data description before attributing its contents to the paper. Produce a citation for that selected release.
 
-**Audit a grant or community.** Resolve the named community or funder with `zenodo_lookup_vocabulary`; for a grant, resolve its award within the selected funder. Search using the returned filter identities. State the selected community or award, date scope, version policy, and any coverage limit with the resulting inventory. Describe the results as Zenodo deposits matching that scope, rather than all outputs a project has produced elsewhere.
+**Audit a grant or community.** Search by a community slug or exact display title. If the title cannot be confirmed as unique, choose the intended slug from the suggestions or resolve it with `zenodo_lookup_vocabulary`. Use vocabulary lookup for funders and resolve a grant within the selected funder. State the selected community or award, date scope, version policy, and any coverage limit with the resulting inventory. Describe the results as Zenodo deposits matching that scope, rather than all outputs a project has produced elsewhere.
 
-**Assess a candidate dataset or software archive.** Open the candidate record and follow its metadata continuations. For coverage, use the typed collection dates and location geometries when present. For deposit chronology, use `created` and `updated` and check the access and embargo metadata before inferring when files became public. List its files; inspect an archive only when the needed documentation or sample is inside it. Read a README, license, schema, or sample as appropriate. Separate claims in the deposit's description from facts established by inspected content, and identify any relevant remainder you could not inspect.
+**Assess a candidate dataset or software archive.** Open the candidate record and follow its metadata continuations. Use `references` for the deposited bibliography and `related_identifiers` for typed relationships. For coverage, use the typed collection dates and location geometries when present. For deposit chronology, use `created` and `updated` and check the access and embargo metadata before inferring when files became public. List its files and inspect an archive when the needed documentation or sample is inside it. Check the supplied rights terms and any standalone copyright statement when assessing reuse. Read a README, license, schema, or sample as appropriate. Separate claims in the deposit's description from facts established by inspected content, and identify any relevant remainder you could not inspect.
 
 ## References
 

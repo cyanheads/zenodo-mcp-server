@@ -49,6 +49,7 @@ afterEach(() => {
   disposeZenodoService();
   fm.restore();
   vi.useRealTimers();
+  expect(fm.calls.filter(({ route }) => !route)).toEqual([]);
 });
 
 function serve(path: string, body: unknown) {
@@ -301,6 +302,25 @@ describe('zenodo_lookup_vocabulary — vocabularies', () => {
 });
 
 describe('zenodo_lookup_vocabulary — zero hits', () => {
+  it.each(['ソフトウェア', 'ソフトウェア dataset', '???', '+'])(
+    'returns the normal zero-hit result for %j on both surfaces',
+    async (query) => {
+      const result = await runToolContract(lookupVocabulary, {
+        vocabulary: 'resource_types',
+        query,
+      });
+      const notice = `No resource_types matched "${query}"; every word must appear in a type id or label, so try a shorter keyword, or call again without query to list all 43 types.`;
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toMatchObject({ total: 0, entries: [], has_more: false });
+      expect(result.structuredContent).toHaveProperty('notice', notice);
+      expect(result.structuredContent).not.toHaveProperty('next_page');
+      expect(
+        result.content.some((item) => item.type === 'text' && item.text.includes(notice)),
+      ).toBe(true);
+      expect(fm.calls).toHaveLength(0);
+    },
+  );
+
   it('routes a zero-hit license query to a shorter keyword or browsing, not to acronyms', async () => {
     serve('/vocabularies/licenses', fixture('licenses-q-nomatch.json'));
     const { result, enrichment } = await call({ vocabulary: 'licenses', query: 'zzqqxxnomatch' });
@@ -548,9 +568,9 @@ describe('zenodo_lookup_vocabulary — the 10,000-entry window', () => {
   });
 });
 
-describe('zenodo_lookup_vocabulary — the 25-per-call size cap', () => {
-  it('resource_types at size 26: two pages of 25 cover all 43 types with no gap or overlap', async () => {
-    const first = await call({ vocabulary: 'resource_types', size: 26 });
+describe('zenodo_lookup_vocabulary — per-list size caps', () => {
+  it('covers the static catalog across ordinary pages without gaps or overlap', async () => {
+    const first = await call({ vocabulary: 'resource_types', size: 25 });
     expect(first.result).toMatchObject({
       total: 43,
       reachable: 43,
@@ -565,12 +585,12 @@ describe('zenodo_lookup_vocabulary — the 25-per-call size cap', () => {
       shown: 25,
       cap: 25,
       totalCount: 43,
-      notice: 'Showing 25 of 43 (size 26 is capped at 25 per call); call again with page 2.',
+      notice: 'Showing 25 of 43; call again with page 2.',
     });
 
     const next = lookupVocabulary.input.parse({
       vocabulary: 'resource_types',
-      size: 26,
+      size: 25,
       page: first.result.next_page,
     });
     const second = await call(next);
@@ -579,43 +599,60 @@ describe('zenodo_lookup_vocabulary — the 25-per-call size cap', () => {
     expect(second.enrichment).not.toHaveProperty('notice');
 
     const ids = [...first.result.entries, ...second.result.entries].map((e) => e.filter_value);
-    const all = (await call({ vocabulary: 'resource_types', size: 25 })).result.entries;
+    const all = (await call({ vocabulary: 'resource_types', size: 43 })).result.entries;
     expect(new Set(ids).size).toBe(43);
-    expect(ids.slice(0, 25)).toEqual(all.map((e) => e.filter_value));
+    expect(ids).toEqual(all.map((e) => e.filter_value));
     expect(fm.calls).toHaveLength(0);
   });
 
-  it('sends a remote vocabulary page at 25 and reports the applied size', async () => {
-    serve('/communities', communitiesPage(25, 1_148));
-    const { result, enrichment } = await call({ vocabulary: 'communities', size: 26 });
+  it('sends a remote vocabulary page at 2,000 and reports the applied size', async () => {
+    serve('/communities', communitiesPage(2_000, 4_567));
+    const { result, enrichment } = await call({ vocabulary: 'communities', size: 10_001 });
     expect(queryOf(fm.calls[0]?.request as Request)).toEqual([
       ['page', '1'],
-      ['size', '25'],
+      ['size', '2000'],
     ]);
-    expect(result).toMatchObject({ size: 25, has_more: true, next_page: 2 });
+    expect(result).toMatchObject({ size: 2_000, has_more: true, next_page: 2 });
+    expect(result.entries).toHaveLength(2_000);
     expect(enrichment).toMatchObject({
-      cap: 25,
-      notice: 'Showing 25 of 1,148 (size 26 is capped at 25 per call); call again with page 2.',
+      cap: 2_000,
+      notice:
+        'Showing 2000 of 4,567 (size 10001 is capped at 2000 per call); call again with page 2.',
     });
   });
 
-  it('names no cap when every entry fit', async () => {
+  it('discloses an applied cap on both surfaces even when every entry fits and reuses the cached page', async () => {
     serve('/vocabularies/licenses', fixture('licenses-q-mit.json'));
     const result = await runToolContract(lookupVocabulary, {
       vocabulary: 'licenses',
       query: 'mit',
-      size: 10_000,
+      size: 10_001,
     });
-    expect(queryOf(fm.calls[0]?.request as Request)).toContainEqual(['size', '25']);
-    expect(result.structuredContent).toMatchObject({ size: 25, cap: 25, has_more: false });
-    expect(result.structuredContent).not.toHaveProperty('notice');
+    const uncapped = await runToolContract(lookupVocabulary, {
+      vocabulary: 'licenses',
+      query: 'mit',
+      size: 2_000,
+    });
+    expect(fm.calls).toHaveLength(1);
+    expect(queryOf(fm.calls[0]?.request as Request)).toContainEqual(['size', '2000']);
+    const notice = 'size 10001 is capped at 2000 per call.';
+    expect(result.structuredContent).toMatchObject({
+      size: 2_000,
+      cap: 2_000,
+      has_more: false,
+      notice,
+    });
+    expect(result.content.some((item) => item.type === 'text' && item.text.includes(notice))).toBe(
+      true,
+    );
+    expect(uncapped.structuredContent).not.toHaveProperty('notice');
   });
 
   it('rejects a page past the window at the capped size, naming the cap', async () => {
-    const err = await failure({ vocabulary: 'communities', page: 401, size: 100 });
+    const err = await failure({ vocabulary: 'communities', page: 6, size: 10_001 });
     expect(err.data).toMatchObject({ reason: 'result_window_exceeded' });
     expect(err.message).toBe(
-      'Page 401 at size 25 starts past the first 10,000 entries (size 100 is capped at 25 per call); the last reachable page at size 25 is 400.',
+      'Page 6 at size 2000 starts past the first 10,000 entries (size 10001 is capped at 2000 per call); the last reachable page at size 2000 is 5.',
     );
     expect(fm.calls).toHaveLength(0);
   });
@@ -709,8 +746,8 @@ describe('zenodo_lookup_vocabulary — runToolContract (production output + enri
     );
   });
 
-  it('rejects size past the 10,000 ceiling or below 1, and an unknown vocabulary, at the schema', async () => {
-    for (const size of [10_001, 0]) {
+  it('rejects unsafe, fractional, or nonpositive sizes and unknown vocabularies at the schema', async () => {
+    for (const size of [Number.MAX_SAFE_INTEGER + 1, 0, 1.5]) {
       const bad = await runToolContract(lookupVocabulary, { vocabulary: 'licenses', size });
       expect(bad.structuredContent).toMatchObject({
         error: { code: JsonRpcErrorCode.InvalidParams },

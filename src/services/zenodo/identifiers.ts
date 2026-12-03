@@ -9,10 +9,18 @@
 /** How an `id` input was written. */
 export type InputKind = 'record_id' | 'zenodo_doi' | 'external_doi' | 'url';
 
-/** A record reference resolved to a Zenodo record id without any upstream call. */
+/** A record ID, optionally carrying an explicit DOI to verify. */
 export interface RecidRef {
+  doi?: string;
   inputKind: InputKind;
   kind: 'recid';
+  recid: string;
+}
+
+/** A Zenodo link that selects the latest version of a series. */
+export interface LatestRef {
+  inputKind: 'url';
+  kind: 'latest';
   recid: string;
 }
 
@@ -34,7 +42,7 @@ export interface ParseFailure {
   message: string;
 }
 
-export type RecordRef = RecidRef | ExternalDoiRef;
+export type RecordRef = RecidRef | ExternalDoiRef | LatestRef;
 
 const ZENODO_HOSTS = new Set(['zenodo.org', 'www.zenodo.org']);
 const DOI_HOSTS = new Set(['doi.org', 'dx.doi.org', 'www.doi.org']);
@@ -104,6 +112,7 @@ function classifyDoi(doi: string, inputKind: InputKind): RecordRef | ParseFailur
     return {
       kind: 'recid',
       recid: zenodo[1],
+      doi: stripped,
       inputKind: inputKind === 'url' ? 'url' : 'zenodo_doi',
     };
   }
@@ -159,6 +168,12 @@ function parseUrl(raw: string): RecordRef | ParseFailure {
         'A zenodo.org/badge/latestdoi URL carries a GitHub repository id, not a Zenodo record id.',
     };
   }
+  const latest = /^(?:\/records?\/(\d+)\/latest|\/api\/records\/(\d+)\/versions\/latest)\/?$/i.exec(
+    path,
+  );
+  const latestOf = latest?.[1] ?? latest?.[2];
+  if (latestOf) return { kind: 'latest', recid: latestOf, inputKind: 'url' };
+
   const record = /^\/(?:api\/)?records?\/(\d+)(?:\/|$)/i.exec(path);
   if (record?.[1]) return { kind: 'recid', recid: record[1], inputKind: 'url' };
 

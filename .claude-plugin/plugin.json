@@ -20,6 +20,13 @@
       "sensitive": true,
       "required": false,
       "default": ""
+    },
+    "zenodo_clamp_limits": {
+      "type": "boolean",
+      "title": "Clamp list counts",
+      "description": "Serve list size and limit values at the per-call cap. Turn off to reject over-cap values.",
+      "required": false,
+      "default": true
     }
   },
   "mcpServers": {
@@ -28,7 +35,8 @@
       "args": ["-y", "@cyanheads/zenodo-mcp-server"],
       "env": {
         "MCP_TRANSPORT_TYPE": "stdio",
-        "ZENODO_ACCESS_TOKEN": "${user_config.zenodo_access_token}"
+        "ZENODO_ACCESS_TOKEN": "${user_config.zenodo_access_token}",
+        "ZENODO_CLAMP_LIMITS": "${user_config.zenodo_clamp_limits}"
       }
     }
   }

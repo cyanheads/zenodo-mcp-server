@@ -62,6 +62,7 @@ afterEach(() => {
   disposeZenodoService();
   fm.restore();
   vi.useRealTimers();
+  expect(fm.calls.filter(({ route }) => !route)).toEqual([]);
 });
 
 const paths = () => fm.calls.map((c) => new URL(c.request.url).pathname);
@@ -643,7 +644,7 @@ describe('zenodo_search_records — pre-network rejections', () => {
     { file_type: 'tar.gz' },
     { license: 'CC BY 4.0' },
     { size: 0 },
-    { size: 10_001 },
+    { size: Number.MAX_SAFE_INTEGER + 1 },
     { size: 2.5 },
   ])('rejects %j at the schema, before any upstream call', async (input) => {
     const result = await runToolContract(searchRecords, input);
@@ -804,6 +805,49 @@ describe('zenodo_search_records — queries Zenodo cannot parse', () => {
       `${plainText('unexpected "AND" after "climate AND"')} No records matched.`,
     );
   });
+
+  it('preserves an operator-only query as plain text with a community and no composed filter', async () => {
+    serveJson('/communities/symbaproject', fixture('community-symbaproject.json'));
+    serveSearch(oneHit);
+    const wire = await runToolContract(searchRecords, {
+      query: 'AND AND',
+      community: 'symbaproject',
+      all_versions: true,
+    });
+    expect(sentQ()).toBe('AND AND');
+    expect(wire.structuredContent).toMatchObject({
+      effectiveQuery: 'AND AND',
+      notice: expect.stringContaining("matched the query's words as plain text"),
+    });
+    expect(wire.content).toContainEqual(
+      expect.objectContaining({
+        type: 'text',
+        text: expect.stringContaining('as plain text'),
+      }),
+    );
+  });
+
+  it.each(['AND AND', 'OR && ||'])(
+    'rejects the operator-only query %j before running a composed filter',
+    async (query) => {
+      serveSearch(oneHit);
+      const wire = await runToolContract(searchRecords, { query, award: '00k4n6c32::101135562' });
+      expect(wire.structuredContent).toMatchObject({
+        error: {
+          code: JsonRpcErrorCode.ValidationError,
+          message: expect.stringContaining('search term'),
+          data: { reason: 'query_syntax', recovery: { hint: recovery('query_syntax') } },
+        },
+      });
+      expect(wire.content).toContainEqual(
+        expect.objectContaining({
+          type: 'text',
+          text: expect.stringContaining(QUERY_SYNTAX_RECOVERY_MARKDOWN),
+        }),
+      );
+      expect(fm.calls).toHaveLength(0);
+    },
+  );
 
   it('carries the plain-text notice on both surfaces', async () => {
     serveSearch(oneHit);
@@ -1154,23 +1198,25 @@ describe('zenodo_search_records — the 25-per-call size cap', () => {
     const second = await call(next);
     expect(sentSizes()).toEqual(['25', '25']);
     expect(second.result).toMatchObject({ page: 2, size: 25, has_more: false });
-    expect(second.enrichment).not.toHaveProperty('notice');
+    expect(second.enrichment).toHaveProperty('notice', 'size 26 is capped at 25 per call.');
   });
 
-  it('accepts the 10,000 ceiling and serves it at 25', async () => {
+  it('accepts a size above 10,000 and combines the clamp with zero-hit guidance', async () => {
     serveSearch(() => hitsBody([], 0));
-    const { result, enrichment } = await call({ query: 'zzqx', size: 10_000 });
+    const { result, enrichment } = await call({ query: 'zzqx', size: 10_001 });
     expect(sentSizes()).toEqual(['25']);
     expect(result.size).toBe(25);
     expect(enrichment.cap).toBe(25);
+    expect(enrichment.notice).toContain('No records matched.');
+    expect(enrichment.notice).toContain('size 10001 is capped at 25 per call.');
   });
 
-  it('names no cap when the cap withheld nothing', async () => {
+  it('names an applied cap even when the whole result fits', async () => {
     serveSearch(() => hitsBody([fixture<RawRecord>('record-22705923.json')], 1));
     const { result, enrichment } = await call({ query: 'scikit-learn', size: 100 });
     expect(result).toMatchObject({ size: 25, has_more: false });
     expect(enrichment).toMatchObject({ truncated: false, shown: 1, cap: 25 });
-    expect(enrichment).not.toHaveProperty('notice');
+    expect(enrichment).toHaveProperty('notice', 'size 100 is capped at 25 per call.');
   });
 
   it('serves page 400 at size 100 as the last window page at 25', async () => {
@@ -1182,7 +1228,7 @@ describe('zenodo_search_records — the 25-per-call size cap', () => {
     expect(enrichment).toMatchObject({
       cap: 25,
       notice:
-        'Only the first 10,000 of 25,000 matches are reachable; add filters or a date range, or change sort.',
+        'Only the first 10,000 of 25,000 matches are reachable; add filters or a date range, or change sort. size 100 is capped at 25 per call.',
     });
   });
 
@@ -1207,31 +1253,274 @@ describe('zenodo_search_records — the 25-per-call size cap', () => {
     expect(text).toContain(notice);
   });
 
-  it('advertises the 10,000 ceiling on size', () => {
+  it('advertises the safe-integer maximum on size in clamp mode', () => {
     const schema = z.toJSONSchema(searchRecords.input) as {
       properties: Record<string, { maximum?: number }>;
     };
-    expect(schema.properties.size?.maximum).toBe(10_000);
+    expect(schema.properties.size?.maximum).toBe(Number.MAX_SAFE_INTEGER);
   });
 });
 
 describe('zenodo_search_records — unresolvable community and funder', () => {
+  const communityHit = (title: string, slug: string, id = SYMBA_UUID) => ({
+    id,
+    slug,
+    metadata: { title },
+  });
+
+  const vocabulary = (
+    query: string,
+    hits: ReturnType<typeof communityHit>[],
+    total = hits.length,
+  ) => {
+    fm.route({
+      match: (request) =>
+        onPath('/communities')(request) && new URL(request.url).searchParams.get('q') === query,
+      respond: () => jsonResponse({ hits: { hits, total } }),
+    });
+  };
+
+  it.each([
+    [
+      '  biodiversity Literature Repository  ',
+      'Biodiversity Literature Repository',
+      'biodiversity Literature Repository',
+    ],
+    ['Biodiversity', 'Biodiversity', 'Biodiversity'],
+    ['Ocean: "A/B" \\ Data', 'Ocean: "A/B" \\ Data', String.raw`Ocean: \"A/B\" \\ Data`],
+  ])(
+    'resolves the unique exact title %j through the title-query fallback',
+    async (community, title, phrase) => {
+      if (community === 'Biodiversity') {
+        serveJson('/communities/Biodiversity', {}, 404);
+        serveJson('/communities/biodiversity', {}, 404);
+      }
+      vocabulary(`metadata.title:"${phrase}"`, [communityHit(title, 'biosyslit')]);
+      serveSearch();
+      const wire = await runToolContract(searchRecords, { community, size: 50 });
+      expect(wire.structuredContent).toMatchObject({
+        total: 0,
+        hits: [],
+        cap: 25,
+        notice: expect.stringContaining('biosyslit'),
+      });
+      expect(wire.content).toContainEqual(
+        expect.objectContaining({
+          type: 'text',
+          text: expect.stringContaining('biosyslit'),
+        }),
+      );
+      expect(sentParams()).toContainEqual(['communities', SYMBA_UUID]);
+      expect(paths().slice(-2)).toEqual(['/api/communities', '/api/records']);
+    },
+  );
+
+  it.each(['no exact match', 'later duplicate', 'incomplete title page'])(
+    'returns ranked suggestions without selecting a community: %s',
+    async (outcome) => {
+      const title = 'Marine Research';
+      const exact = communityHit(title, 'first');
+      const partial = Array.from({ length: 5 }, (_, i) =>
+        communityHit(`${title} Group ${i}`, `group-${i}`, `group-id-${i}`),
+      );
+      const candidates =
+        outcome === 'later duplicate'
+          ? [exact, ...partial, communityHit(title.toLowerCase(), 'second', 'duplicate-id')]
+          : outcome === 'incomplete title page'
+            ? [exact]
+            : partial;
+      vocabulary(
+        `metadata.title:"${title}"`,
+        candidates,
+        outcome === 'incomplete title page' ? 26 : candidates.length,
+      );
+      vocabulary(title, partial, 100);
+      const wire = await runToolContract(searchRecords, { community: title });
+      expect(wire.structuredContent).toMatchObject({
+        error: {
+          code: JsonRpcErrorCode.ValidationError,
+          message: expect.stringContaining('group-4 (Marine Research Group 4)'),
+          data: {
+            reason: 'unknown_community',
+            recovery: { hint: expect.stringContaining('slug') },
+          },
+        },
+      });
+      const text = wire.content.map((b) => (b as { text: string }).text).join('\n');
+      expect(text).toContain('group-0 (Marine Research Group 0)');
+      expect(text).toContain('group-4 (Marine Research Group 4)');
+      expect(paths()).toEqual(['/api/communities', '/api/communities']);
+    },
+  );
+
   it('unknown_community after the slug and its lowercase form both 404', async () => {
     serveJson('/communities/Nonexistent-ZZZ-Slug', { status: 404 }, 404);
     serveJson('/communities/nonexistent-zzz-slug', { status: 404 }, 404);
+    vocabulary('metadata.title:"Nonexistent-ZZZ-Slug"', []);
+    vocabulary('Nonexistent-ZZZ-Slug', []);
     const err = await failure({ community: 'Nonexistent-ZZZ-Slug' });
     expectReason(err, 'unknown_community', JsonRpcErrorCode.ValidationError);
     expect(paths()).toEqual([
       '/api/communities/Nonexistent-ZZZ-Slug',
       '/api/communities/nonexistent-zzz-slug',
+      '/api/communities',
+      '/api/communities',
     ]);
   });
 
-  it('unknown_community without any request for a value that cannot be a slug', async () => {
-    const err = await failure({ community: 'climate science!' });
-    expectReason(err, 'unknown_community', JsonRpcErrorCode.ValidationError);
-    expect(fm.calls).toHaveLength(0);
+  it.each([
+    ['missing envelope', {}, 'The available search results do not establish a unique exact title.'],
+    [
+      'missing count',
+      { hits: { hits: [] } },
+      'The available search results do not establish a unique exact title.',
+    ],
+    [
+      'null candidate',
+      { hits: { total: 1, hits: [null] } },
+      'The available search results do not establish a unique exact title.',
+    ],
+    [
+      'valid empty page',
+      { hits: { total: 0, hits: [] } },
+      'No Zenodo community has that exact title.',
+    ],
+  ])('classifies a title lookup with %s', async (_case, body, message) => {
+    const title = 'Marine Research';
+    fm.route({
+      match: (request) =>
+        onPath('/communities')(request) &&
+        new URL(request.url).searchParams.get('q') === `metadata.title:"${title}"`,
+      respond: () => jsonResponse(body),
+    });
+    vocabulary(title, [communityHit('Marine Research Group', 'marine-group')]);
+    const wire = await runToolContract(searchRecords, { community: title });
+    const expected = `${message} Suggested communities: marine-group (Marine Research Group).`;
+    expect(wire.structuredContent).toMatchObject({
+      error: { message: expected, data: { reason: 'unknown_community' } },
+    });
+    expect(wire.content.map((block) => (block as { text: string }).text).join('\n')).toContain(
+      expected,
+    );
+    expect(paths()).toEqual(['/api/communities', '/api/communities']);
   });
+
+  it.each(['title', 'suggestions'])(
+    'gives actionable recovery when community %s return 503',
+    async (stage) => {
+      const title = 'Marine Research';
+      const titleQuery = `metadata.title:"${title}"`;
+      if (stage === 'suggestions') vocabulary(titleQuery, []);
+      fm.route({
+        match: (request) =>
+          onPath('/communities')(request) &&
+          new URL(request.url).searchParams.get('q') === (stage === 'title' ? titleQuery : title),
+        respond: () => jsonResponse({}, { status: 503 }),
+      });
+      const pending = runToolContract(searchRecords, { community: title });
+      await vi.advanceTimersByTimeAsync(20_000);
+      const wire = await pending;
+      const expected =
+        stage === 'title'
+          ? 'Zenodo could not complete the community title lookup.'
+          : 'No Zenodo community has that exact title. Community suggestions are temporarily unavailable.';
+      expect(wire.structuredContent).toMatchObject({
+        error: {
+          message: expected,
+          data: {
+            reason: stage === 'title' ? 'community_lookup_unavailable' : 'unknown_community',
+            recovery: { hint: expect.stringContaining('slug') },
+          },
+        },
+      });
+      expect(wire.content.map((block) => (block as { text: string }).text).join('\n')).toContain(
+        expected,
+      );
+      expect(paths()).not.toContain('/api/records');
+    },
+  );
+
+  it.each(['late exact match', 'duplicate on page two', 'cancel page two'])(
+    'scans community title pages: %s',
+    async (scenario) => {
+      const title = 'Marine Research';
+      const unrelated = Array.from({ length: 250 }, (_, index) =>
+        communityHit(`Marine Research Group ${index}`, `group-${index}`, `group-id-${index}`),
+      );
+      const exact = communityHit(title, 'marine');
+      const first =
+        scenario === 'duplicate on page two'
+          ? [communityHit(title, 'duplicate', 'duplicate-id'), ...unrelated.slice(1)]
+          : unrelated;
+      const controller = new AbortController();
+      let pageTwoStarted = () => {};
+      const started = new Promise<void>((resolve) => {
+        pageTwoStarted = resolve;
+      });
+      fm.route({
+        match: (request) =>
+          onPath('/communities')(request) &&
+          new URL(request.url).searchParams.get('q') === `metadata.title:"${title}"`,
+        respond: (request) => {
+          const page = new URL(request.url).searchParams.get('page');
+          if (page === '2' && scenario === 'cancel page two') {
+            pageTwoStarted();
+            return hangUntilAborted(request);
+          }
+          return jsonResponse({ hits: { hits: page === '1' ? first : [exact], total: 251 } });
+        },
+      });
+      vocabulary(title, unrelated.slice(0, 5));
+      serveSearch(EMPTY_PAGE);
+      const pending = runToolContract(
+        searchRecords,
+        { community: title },
+        { context: { signal: controller.signal } },
+      );
+      if (scenario === 'cancel page two') {
+        await started;
+        controller.abort(new DOMException('Cancelled the community lookup.', 'AbortError'));
+      }
+      const wire = await pending;
+      const text = wire.content.map((block) => (block as { text: string }).text).join('\n');
+      expect(
+        fm.calls.slice(0, 2).map((call) => new URL(call.request.url).searchParams.get('page')),
+      ).toEqual(['1', '2']);
+      switch (scenario) {
+        case 'late exact match':
+          expect(wire.structuredContent).toMatchObject({
+            total: 0,
+            notice: expect.stringContaining('marine'),
+          });
+          expect(text).toContain('slug "marine"');
+          expect(sentParams()).toContainEqual(['communities', SYMBA_UUID]);
+          break;
+        case 'duplicate on page two':
+          expect(wire.structuredContent).toMatchObject({
+            error: { data: { reason: 'unknown_community' } },
+          });
+          expect(text).toContain('More than one Zenodo community');
+          expect(paths()).toEqual(['/api/communities', '/api/communities', '/api/communities']);
+          break;
+        case 'cancel page two':
+          expect(wire.structuredContent).toMatchObject({
+            error: { code: JsonRpcErrorCode.RequestCancelled },
+          });
+          expect(text).toContain('Cancelled the community lookup.');
+          expect(paths()).toEqual(['/api/communities', '/api/communities']);
+          break;
+      }
+    },
+  );
+
+  it.each(['https://example.invalid/communities/elsewhere', '*', '\\/'])(
+    'rejects an unusable title without a request: %s',
+    async (community) => {
+      const err = await failure({ community });
+      expectReason(err, 'unknown_community', JsonRpcErrorCode.ValidationError);
+      expect(fm.calls).toHaveLength(0);
+    },
+  );
 
   it('unknown_funder when the ROR id 404s', async () => {
     serveJson('/funders/0zzzzzz00', fixture('error-404-funder.json'), 404);

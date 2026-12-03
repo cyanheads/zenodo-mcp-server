@@ -10,7 +10,13 @@ import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { parseRecordRef } from '@/services/zenodo/identifiers.js';
 import type { VersionsLookup } from '@/services/zenodo/types.js';
 import { getZenodoService } from '@/services/zenodo/zenodo-service.js';
-import { applyCap, hasMorePages, PAGE_SIZE_CAP, windowRejection } from '../paging.js';
+import {
+  applyListCap,
+  hasMorePages,
+  listCount,
+  PAGE_SIZE_CAP,
+  windowRejection,
+} from '../paging.js';
 import { notOnZenodoMiss, recordMiss, TombstoneSchema } from '../record-miss.js';
 import { inline, quoteBlock } from '../render.js';
 
@@ -26,7 +32,7 @@ export const listVersions = tool('zenodo_list_versions', {
       .min(1)
       .max(500)
       .describe(
-        'Any version or concept identifier of the deposit: a record id (22705923), a Zenodo DOI (10.5281/zenodo.22705923) or concept DOI (10.5281/zenodo.591564), another DOI registered to a Zenodo record, or a zenodo.org/records or doi.org URL.',
+        'Any version or concept identifier of the deposit: a record id (22705923), a Zenodo DOI (10.5281/zenodo.22705923) or concept DOI (10.5281/zenodo.591564), another DOI registered to a Zenodo record, or a zenodo.org or doi.org URL, including Zenodo latest-version links.',
       ),
     page: z
       .number()
@@ -36,13 +42,9 @@ export const listVersions = tool('zenodo_list_versions', {
       .describe(
         'Result page, starting at 1. Zenodo pages through only the first 10,000 versions, so the last reachable page is 10,000 ÷ size rounded up (400 at size 25).',
       ),
-    size: z
-      .number()
-      .int()
-      .min(1)
-      .max(10_000)
-      .default(25)
-      .describe('Versions per page, at most 25 per call; larger values return 25.'),
+    size: listCount(PAGE_SIZE_CAP, PAGE_SIZE_CAP).describe(
+      `Versions per page, up to ${PAGE_SIZE_CAP}. By default, a larger size is served at the cap.`,
+    ),
   }),
   output: z.object({
     found: z.boolean().describe('True when the version series resolved.'),
@@ -197,11 +199,12 @@ export const listVersions = tool('zenodo_list_versions', {
   ],
 
   async handler(input, ctx) {
-    const { applied: size, capNote } = applyCap('size', input.size, PAGE_SIZE_CAP);
+    const { applied: size, capNote } = applyListCap(ctx, 'size', input.size, PAGE_SIZE_CAP);
     ctx.enrich({ truncated: false, shown: 0, cap: size, totalCount: 0 });
 
     const pastWindow = windowRejection(input.page, size, 'versions', capNote);
     if (pastWindow) throw ctx.fail('result_window_exceeded', pastWindow);
+    if (capNote) ctx.enrich.notice(`${capNote}.`);
 
     const ref = parseRecordRef(input.id);
     if (ref.kind === 'invalid') {
@@ -212,19 +215,18 @@ export const listVersions = tool('zenodo_list_versions', {
     const miss = { found: false, input_kind: inputKind, page: input.page, size };
 
     let recid: string;
-    if (ref.kind === 'external_doi') {
-      const resolution = await service.resolveDoi(ref.doi, ref.strippedDoi, ctx);
-      if (resolution.status === 'not_on_zenodo') {
-        return {
-          ...miss,
-          ...notOnZenodoMiss(ref.strippedDoi ?? ref.doi),
-          has_more: false,
-          versions: [],
-        };
+    if (ref.kind === 'recid' && !ref.doi) {
+      recid = ref.recid;
+    } else {
+      const resolution = await service.resolveRecord(ref, ctx);
+      if (resolution.status !== 'found') {
+        const detail =
+          resolution.status === 'not_on_zenodo'
+            ? notOnZenodoMiss(resolution.doi)
+            : recordMiss(resolution.recid, resolution);
+        return { ...miss, ...detail, has_more: false, versions: [] };
       }
       recid = resolution.record.recid;
-    } else {
-      recid = ref.recid;
     }
 
     let lookup: VersionsLookup = await service.listVersions(recid, input.page, size, ctx);
@@ -266,7 +268,7 @@ export const listVersions = tool('zenodo_list_versions', {
       });
     } else if (total > 0 && hits.length === 0) {
       ctx.enrich.notice(
-        `Page ${input.page} is past the last page (${Math.max(1, Math.ceil(total / size))}).`,
+        `Page ${input.page} is past the last page (${Math.max(1, Math.ceil(total / size))}).${capNote ? ` ${capNote}.` : ''}`,
       );
     }
 

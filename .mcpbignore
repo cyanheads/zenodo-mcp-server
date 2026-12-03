@@ -16,6 +16,7 @@
 /devcheck.config.json
 /logs/
 /.cache/
+/.vitest/
 /node_modules/.vitest-cache/
 /coverage/
 /tests/

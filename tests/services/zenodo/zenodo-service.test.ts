@@ -90,6 +90,7 @@ describe('getRecord', () => {
         ],
         access: { status: 'open', record: 'public', files: 'public', embargo_active: false },
         funding: [],
+        references: [],
         related_identifiers: [
           {
             identifier: 'https://github.com/scikit-learn/scikit-learn/tree/1.9.1',

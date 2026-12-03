@@ -7,14 +7,15 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { getServerConfig } from '@/config/server-config.js';
 import { parseFunderRef } from '@/services/zenodo/identifiers.js';
-import { filterResourceTypes } from '@/services/zenodo/resource-types.js';
+import { filterResourceTypes, RESOURCE_TYPES } from '@/services/zenodo/resource-types.js';
 import type { VocabularyPage } from '@/services/zenodo/types.js';
 import { getZenodoService } from '@/services/zenodo/zenodo-service.js';
 import {
-  applyCap,
+  applyListCap,
   hasMorePages,
-  PAGE_SIZE_CAP,
+  listCount,
   RESULT_WINDOW,
   reachableHits,
   windowRejection,
@@ -24,6 +25,8 @@ import { blankToUndefined, enumPreprocess } from '../schema-helpers.js';
 
 const VOCABULARIES = ['communities', 'funders', 'awards', 'licenses', 'resource_types'] as const;
 type Vocabulary = (typeof VOCABULARIES)[number];
+const REMOTE_SIZE_CAP = 2_000;
+const LOCAL_SIZE_CAP = RESOURCE_TYPES.length;
 
 /** What to try after a query matched nothing, per vocabulary. */
 const ZERO_HIT_ADVICE: Record<Vocabulary, string> = {
@@ -160,61 +163,69 @@ function toEntries(page: VocabularyPage): Entry[] {
   }
 }
 
+const VocabularyInput = z.strictObject({
+  vocabulary: z
+    .preprocess(
+      enumPreprocess(VOCABULARIES, {
+        community: 'communities',
+        funder: 'funders',
+        award: 'awards',
+        grant: 'awards',
+        grants: 'awards',
+        license: 'licenses',
+        resource_type: 'resource_types',
+      }),
+      z.enum(VOCABULARIES),
+    )
+    .describe(
+      'Which vocabulary to search: communities, funders, awards (grants), licenses, or resource_types. Case, spaces, hyphens, and underscores are ignored when matching, and the singular (funder, license, resource type) and grants are accepted.',
+    ),
+  query: z
+    .preprocess(blankToUndefined, z.string().max(200).optional())
+    .describe(
+      'Name, acronym, or keyword, e.g. "SYMBA", "wellcome", "mit", "journal article". For resource_types every word must appear in the type id or label. Omit to browse the vocabulary.',
+    ),
+  funder: z
+    .preprocess(blankToUndefined, z.string().max(200).optional())
+    .describe(
+      'awards only: scope grants to one funder, given as a ROR id (00k4n6c32), a ROR URL, or a Crossref Funder DOI (10.13039/100000002). Resolve a funder name to its ROR id with vocabulary funders first.',
+    ),
+  page: z
+    .number()
+    .int()
+    .min(1)
+    .default(1)
+    .describe(
+      'Result page, starting at 1. Only the first 10,000 entries of a list are reachable, so the last reachable page is 10,000 ÷ size rounded up (400 at size 25).',
+    ),
+  size: listCount(REMOTE_SIZE_CAP, 10).describe(
+    `Entries per page, up to ${REMOTE_SIZE_CAP} for remote vocabularies or ${LOCAL_SIZE_CAP} for resource_types. By default, a larger size is served at the applicable cap.`,
+  ),
+});
+
 export const lookupVocabulary = tool('zenodo_lookup_vocabulary', {
   title: 'Look up Zenodo filter ids',
   description:
     "Resolve names to the ids zenodo_search_records filters on, and browse Zenodo's reference vocabularies: communities (slug), funders (ROR id), awards and grants (award id), licenses (license id), and resource types (type id). Search by name, acronym, or keyword; awards can be scoped to one funder. Each entry names the zenodo_search_records parameter its id feeds.",
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
-  input: z.object({
-    vocabulary: z
-      .preprocess(
-        enumPreprocess(VOCABULARIES, {
-          community: 'communities',
-          funder: 'funders',
-          award: 'awards',
-          grant: 'awards',
-          grants: 'awards',
-          license: 'licenses',
-          resource_type: 'resource_types',
-        }),
-        z.enum(VOCABULARIES),
-      )
-      .describe(
-        'Which vocabulary to search: communities, funders, awards (grants), licenses, or resource_types. Case, spaces, hyphens, and underscores are ignored when matching, and the singular (funder, license, resource type) and grants are accepted.',
-      ),
-    query: z
-      .preprocess(blankToUndefined, z.string().max(200).optional())
-      .describe(
-        'Name, acronym, or keyword, e.g. "SYMBA", "wellcome", "mit", "journal article". For resource_types every word must appear in the type id or label. Omit to browse the vocabulary.',
-      ),
-    funder: z
-      .preprocess(blankToUndefined, z.string().max(200).optional())
-      .describe(
-        'awards only: scope grants to one funder, given as a ROR id (00k4n6c32), a ROR URL, or a Crossref Funder DOI (10.13039/100000002). Resolve a funder name to its ROR id with vocabulary funders first.',
-      ),
-    page: z
-      .number()
-      .int()
-      .min(1)
-      .default(1)
-      .describe(
-        'Result page, starting at 1. Only the first 10,000 entries of a list are reachable, so the last reachable page is 10,000 ÷ size rounded up (400 at size 25).',
-      ),
-    size: z
-      .number()
-      .int()
-      .min(1)
-      .max(10_000)
-      .default(10)
-      .describe('Entries per page, at most 25 per call; larger values return 25.'),
-  }),
+  input: getServerConfig().clampLimits
+    ? VocabularyInput
+    : VocabularyInput.refine(
+        ({ vocabulary, size }) => vocabulary !== 'resource_types' || size <= LOCAL_SIZE_CAP,
+        { path: ['size'], message: `resource_types size must be at most ${LOCAL_SIZE_CAP}.` },
+      ).meta({
+        anyOf: [
+          { properties: { vocabulary: { not: { const: 'resource_types' } } } },
+          { properties: { size: { maximum: LOCAL_SIZE_CAP } } },
+        ],
+      }),
   output: z.object({
     vocabulary: z.enum(VOCABULARIES).describe('The vocabulary searched.'),
     query: z.string().optional().describe('The query as applied; absent when browsing.'),
     total: z.number().describe('Total entries matching the query.'),
     reachable: z.number().describe('Entries reachable by paging: min(total, 10,000).'),
     page: z.number().describe('Page returned.'),
-    size: z.number().describe('Page size applied: size, or 25 when size asked for more.'),
+    size: z.number().describe('Page size applied after the cap for this vocabulary.'),
     has_more: z.boolean().describe('True when another page of reachable entries follows.'),
     next_page: z.number().optional().describe('The next page number, when has_more.'),
     entries: z.array(EntrySchema).describe('Matching entries for this page.'),
@@ -222,13 +233,13 @@ export const lookupVocabulary = tool('zenodo_lookup_vocabulary', {
   enrichment: {
     truncated: z.boolean().describe('True when more reachable entries follow this page.'),
     shown: z.number().describe('Entries returned on this page.'),
-    cap: z.number().describe('Page size applied (at most 25).'),
+    cap: z.number().describe('Page size applied after the cap for this vocabulary.'),
     totalCount: z.number().describe('Total entries matching the query.'),
     notice: z
       .string()
       .optional()
       .describe(
-        'Guidance on empty results, ambiguous funders, the 10,000-entry window, the 25-per-call size cap, or further pages.',
+        'Guidance on empty results, ambiguous funders, the 10,000-entry window, the size cap, or further pages.',
       ),
   },
   errors: [
@@ -249,7 +260,7 @@ export const lookupVocabulary = tool('zenodo_lookup_vocabulary', {
     {
       reason: 'result_window_exceeded',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'The page starts past the first 10,000 entries: (page − 1) × size is 10,000 or more, counting a size above 25 as 25',
+      when: 'The page starts past the first 10,000 entries: (page − 1) × applied size is 10,000 or more',
       recovery:
         'Narrow the query and call zenodo_lookup_vocabulary again instead of paging past 10,000 entries.',
     },
@@ -265,7 +276,8 @@ export const lookupVocabulary = tool('zenodo_lookup_vocabulary', {
   ],
 
   async handler(input, ctx) {
-    const { applied: size, capNote } = applyCap('size', input.size, PAGE_SIZE_CAP);
+    const sizeCap = input.vocabulary === 'resource_types' ? LOCAL_SIZE_CAP : REMOTE_SIZE_CAP;
+    const { applied: size, capNote } = applyListCap(ctx, 'size', input.size, sizeCap);
     ctx.enrich({ truncated: false, shown: 0, cap: size, totalCount: 0 });
 
     if (input.funder && input.vocabulary !== 'awards') {
@@ -343,8 +355,9 @@ export const lookupVocabulary = tool('zenodo_lookup_vocabulary', {
         `Showing ${entries.length} of ${reachable.toLocaleString('en-US')}${capNote ? ` (${capNote})` : ''}; call again with page ${input.page + 1}.`,
       );
       ctx.enrich.truncated({ shown: entries.length, cap: size, guidance: notice.join(' ') });
-    } else if (notice.length) {
-      ctx.enrich.notice(notice.join(' '));
+    } else {
+      if (capNote) notice.push(`${capNote}.`);
+      if (notice.length) ctx.enrich.notice(notice.join(' '));
     }
 
     return {

@@ -22,10 +22,12 @@ import {
   type PreviewMode,
   previewMode,
 } from '@/services/zenodo/text-preview.js';
-import type { ContentRead, ZenodoRecord } from '@/services/zenodo/types.js';
+import type { ContentRead } from '@/services/zenodo/types.js';
 import { getZenodoService } from '@/services/zenodo/zenodo-service.js';
 import { applyCap } from '../paging.js';
-import { fence, inline } from '../render.js';
+import { recordNotFoundMessage } from '../record-miss.js';
+import { RightSchema, renderRights } from '../record-rights.js';
+import { fence, inline, quoteBlock } from '../render.js';
 import { blankToUndefined } from '../schema-helpers.js';
 
 const STATUSES = ['text', 'not_text', 'restricted', 'empty'] as const;
@@ -67,7 +69,7 @@ export const readFile = tool('zenodo_read_file', {
       .min(1)
       .max(500)
       .describe(
-        'The deposit: a record id (22705923), a Zenodo DOI (10.5281/zenodo.22705923), another DOI registered to a Zenodo record, or a zenodo.org/records or doi.org URL. A concept id reads from the latest version.',
+        'The deposit: a record id (22705923), a Zenodo DOI (10.5281/zenodo.22705923), another DOI registered to a Zenodo record, or a zenodo.org or doi.org URL. A concept id or latest-version link reads from the latest version.',
       ),
     key: z
       .string()
@@ -133,16 +135,8 @@ export const readFile = tool('zenodo_read_file', {
     replacement_chars: z
       .number()
       .describe('U+FFFD characters in the excerpt (invalid UTF-8 or a mid-character offset).'),
-    rights: z
-      .array(
-        z
-          .object({
-            id: z.string().optional().describe('License id.'),
-            title: z.string().describe('License or rights title.'),
-          })
-          .describe('One license or rights statement.'),
-      )
-      .describe('The deposit’s licenses, which the file carries.'),
+    rights: z.array(RightSchema).describe('The deposit’s licenses, which the file carries.'),
+    copyright: z.string().optional().describe('Standalone copyright statement, when deposited.'),
     record_url: z.string().describe('Record landing page on zenodo.org.'),
     download_url: z
       .string()
@@ -171,7 +165,7 @@ export const readFile = tool('zenodo_read_file', {
     {
       reason: 'record_not_found',
       code: JsonRpcErrorCode.NotFound,
-      when: 'The record 404s, its metadata is restricted, or a non-Zenodo DOI is not registered to a record',
+      when: 'Zenodo cannot find the record or latest version, its metadata is restricted, or the DOI does not match a Zenodo record',
       recovery:
         'Check the id with zenodo_get_record, or find the deposit with zenodo_search_records.',
     },
@@ -250,35 +244,25 @@ export const readFile = tool('zenodo_read_file', {
     }
     const service = getZenodoService();
 
-    let record: ZenodoRecord;
-    if (ref.kind === 'external_doi') {
-      const resolution = await service.resolveDoi(ref.doi, ref.strippedDoi, ctx);
-      if (resolution.status === 'not_on_zenodo') {
-        throw ctx.fail(
-          'record_not_found',
-          `DOI ${ref.strippedDoi ?? ref.doi} is not registered to a Zenodo record.`,
-        );
-      }
-      record = resolution.record;
-    } else {
-      const lookup = await service.getRecord(ref.recid, ctx);
-      if (lookup.status === 'deleted') {
-        throw ctx.fail(
-          'record_deleted',
-          `Record ${ref.recid} was deleted from Zenodo; only its tombstone remains.`,
-        );
-      }
-      if (lookup.status !== 'found') {
-        throw ctx.fail(
-          'record_not_found',
-          lookup.status === 'restricted'
-            ? `Record ${ref.recid} exists but its metadata is restricted and cannot be read anonymously.`
-            : `No Zenodo record has id ${ref.recid}.`,
-        );
-      }
-      record = lookup.record;
+    const lookup = await service.resolveRecord(ref, ctx);
+    if (lookup.status === 'not_on_zenodo') {
+      throw ctx.fail('record_not_found', `DOI ${lookup.doi} is not registered to a Zenodo record.`);
     }
-
+    if (lookup.status === 'deleted') {
+      throw ctx.fail(
+        'record_deleted',
+        `Record ${lookup.recid} was deleted from Zenodo; only its tombstone remains.`,
+      );
+    }
+    if (lookup.status !== 'found') {
+      throw ctx.fail(
+        'record_not_found',
+        lookup.status === 'restricted'
+          ? `Record ${lookup.recid} exists but its metadata is restricted and cannot be read anonymously.`
+          : recordNotFoundMessage(lookup.recid, lookup.latestOf),
+      );
+    }
+    const { record } = lookup;
     const { access, files, recid } = record;
     const member = input.archive_member;
     const entry = files.entries.find((e) => e.key === input.key);
@@ -294,7 +278,8 @@ export const readFile = tool('zenodo_read_file', {
       bytes_returned: 0,
       has_more: false,
       replacement_chars: 0,
-      rights: record.rights.map((r) => ({ ...(r.id ? { id: r.id } : {}), title: r.title })),
+      rights: record.rights,
+      ...(record.copyright ? { copyright: record.copyright } : {}),
       record_url: recordUrl(recid),
       download_url: entry?.download_url ?? downloadUrl(recid, input.key),
       ...(access.files ? { files_access: access.files } : {}),
@@ -475,11 +460,14 @@ export const readFile = tool('zenodo_read_file', {
     const name = result.archive_member
       ? `${inline(result.archive_member)} (in ${inline(result.key)})`
       : inline(result.key);
+    const rights = renderRights(result.rights);
+    const license = result.rights.length ? rights.text : 'not stated';
     const lines: string[] = [
       `## ${name} — record ${result.recid}`,
       `**Status:** ${result.status} | **MIME type:** ${inline(result.mimetype ?? 'unknown')} | **File size:** ${result.file_size ?? 'unknown'} bytes${result.md5 ? ` | **MD5:** ${inline(result.md5)}` : ''}`,
       `**Offset:** ${result.offset_bytes} | **Bytes returned:** ${result.bytes_returned} | **Has more:** ${result.has_more}${result.next_offset !== undefined ? ` | **Next offset:** ${result.next_offset}` : ''} | **Replacement chars:** ${result.replacement_chars}`,
-      `**License:** ${result.rights.length ? result.rights.map((r) => `${inline(r.title)}${r.id ? ` (${inline(r.id)})` : ''}`).join('; ') : 'not stated'} — record ${result.record_url}`,
+      `**License:** ${license}${rights.hasTerms ? '\n\n' : ' — '}record ${result.record_url}`,
+      ...(result.copyright ? [quoteBlock(result.copyright, '**Copyright:**')] : []),
       `**Download:** ${result.download_url}${result.files_access ? ` | **Files access:** ${inline(result.files_access)}` : ''}`,
     ];
     if (result.text !== undefined) {

@@ -20,7 +20,8 @@
         "MCP_TRANSPORT_TYPE": "stdio",
         "MCP_AUTH_MODE": "none",
         "NODE_ENV": "production",
-        "ZENODO_ACCESS_TOKEN": "${user_config.zenodo_access_token}"
+        "ZENODO_ACCESS_TOKEN": "${user_config.zenodo_access_token}",
+        "ZENODO_CLAMP_LIMITS": "${user_config.zenodo_clamp_limits}"
       }
     }
   },
@@ -37,6 +38,13 @@
       "required": false,
       "sensitive": true,
       "default": ""
+    },
+    "zenodo_clamp_limits": {
+      "type": "boolean",
+      "title": "Clamp list counts",
+      "description": "Serve list size and limit values at the per-call cap. Turn off to reject over-cap values.",
+      "required": false,
+      "default": true
     }
   }
 }

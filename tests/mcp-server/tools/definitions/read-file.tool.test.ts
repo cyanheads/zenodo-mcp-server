@@ -150,6 +150,34 @@ afterEach(() => {
 });
 
 const paths = () => fm.calls.map((c) => new URL(c.request.url).pathname);
+
+it('includes deposit rights and standalone copyright on a metadata-only preview', async () => {
+  const record = textRecord();
+  record.metadata = {
+    ...record.metadata,
+    copyright: 'All rights reserved',
+    rights: [
+      {
+        title: { en: 'Custom' },
+        link: 'https://example.org/terms',
+        description: { en: 'First line\nSecond line' },
+      },
+    ],
+  };
+  serveRecord('22705923', record);
+  const reply = await runToolContract(readFile, { id: '22705923', key: 'model.bin' });
+  expect(reply.structuredContent).toMatchObject({
+    status: 'not_text',
+    copyright: 'All rights reserved',
+    rights: [
+      { title: 'Custom', url: 'https://example.org/terms', description: 'First line\nSecond line' },
+    ],
+  });
+  const text = reply.content.map((part) => part.type === 'text' && part.text).join('\n');
+  expect(text).toContain('https://example.org/terms');
+  expect(text).toContain('> First line\n> Second line');
+  expect(text).toContain('All rights reserved');
+});
 const contentCalls = () =>
   fm.calls.filter((c) => /\/(content|container\/.+)$/.test(new URL(c.request.url).pathname));
 
@@ -242,7 +270,13 @@ describe('zenodo_read_file — top-level text files', () => {
       next_offset: 240,
       has_more: true,
       replacement_chars: 0,
-      rights: [{ id: 'cc-by-4.0', title: 'Creative Commons Attribution 4.0 International' }],
+      rights: [
+        {
+          id: 'cc-by-4.0',
+          title: 'Creative Commons Attribution 4.0 International',
+          url: 'https://creativecommons.org/licenses/by/4.0/legalcode',
+        },
+      ],
       record_url: 'https://zenodo.org/records/22917909',
       download_url: `https://zenodo.org/api/records/22917909/files/${ALTERSGRUPPEN}/content`,
       files_access: 'public',
@@ -665,7 +699,13 @@ describe('zenodo_read_file — ZIP members', () => {
       bytes_returned: 240,
       has_more: true,
       replacement_chars: 0,
-      rights: [{ id: 'bsd-3-clause', title: 'BSD 3-Clause "New" or "Revised" License' }],
+      rights: [
+        {
+          id: 'bsd-3-clause',
+          title: 'BSD 3-Clause "New" or "Revised" License',
+          url: 'https://opensource.org/licenses/BSD-3-Clause',
+        },
+      ],
       record_url: 'https://zenodo.org/records/22705923',
       download_url: `https://zenodo.org/api${ZIP_PATH}/content`,
       files_access: 'public',
@@ -1351,7 +1391,7 @@ describe('zenodo_read_file — format()', () => {
       `## ${ALTERSGRUPPEN} — record 22917909`,
       '**Status:** text | **MIME type:** text/csv | **File size:** 83958 bytes | **MD5:** 7952a0d93a7680ad513926def1c33de6',
       '**Offset:** 0 | **Bytes returned:** 240 | **Has more:** true | **Next offset:** 240 | **Replacement chars:** 0',
-      '**License:** Creative Commons Attribution 4.0 International (cc-by-4.0) — record https://zenodo.org/records/22917909',
+      '**License:** Creative Commons Attribution 4.0 International (cc-by-4.0) https://creativecommons.org/licenses/by/4.0/legalcode — record https://zenodo.org/records/22917909',
       `**Download:** https://zenodo.org/api/records/22917909/files/${ALTERSGRUPPEN}/content | **Files access:** public`,
       `Untrusted file content from Zenodo record 22917909, ${ALTERSGRUPPEN} — shown as data:\n\`\`\`csv\ndatum,bundesland_id,`,
     ]) {

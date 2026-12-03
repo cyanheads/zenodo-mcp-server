@@ -6,13 +6,15 @@
  * @module mcp-server/tools/paging
  */
 
+import { type Context, z } from '@cyanheads/mcp-ts-core';
+import { createCounter } from '@cyanheads/mcp-ts-core/utils';
+import { getServerConfig } from '@/config/server-config.js';
+
 /** Zenodo pages through only the first 10,000 hits of a search or listing. */
 export const RESULT_WINDOW = 10_000;
 
 /**
- * Page size cap of the search, version, and vocabulary pages. Zenodo answers a
- * larger search or versions page with HTTP 400; vocabulary pages share the cap so
- * one paging rule holds across the three tools.
+ * Page size cap of search and versions, matching the anonymous API.
  */
 export const PAGE_SIZE_CAP = 25;
 
@@ -52,11 +54,33 @@ export interface CappedValue {
 /**
  * Serves a budget input up to its per-call cap instead of rejecting a larger value.
  * `applied` drives the upstream request, the cache key, continuation, and the value
- * the output reports. `capNote` belongs in the notice only when the cap withheld
- * results, which the calling tool decides (another page or byte range follows).
+ * the output reports. The calling tool composes `capNote` with its other guidance.
  */
 export function applyCap(name: string, requested: number, cap: number): CappedValue {
   return requested > cap
     ? { applied: cap, capNote: `${name} ${requested} is capped at ${cap} per call` }
     : { applied: requested };
+}
+
+/** List counts accept any positive safe integer in clamp mode. */
+export function listCount(cap: number, defaultCount: number) {
+  const count = z.number().int().min(1);
+  return (getServerConfig().clampLimits ? count : count.max(cap)).default(defaultCount);
+}
+
+const listClamps = createCounter('zenodo.list.clamps', 'List count requests served at the cap.');
+
+/** Selects a list count once per invocation, including when the page is cached. */
+export function applyListCap(
+  ctx: Pick<Context, 'log'>,
+  name: 'size' | 'limit',
+  requested: number,
+  cap: number,
+): CappedValue {
+  const capped = applyCap(name, requested, cap);
+  if (capped.capNote) {
+    ctx.log.info('List count capped', { parameter: name, requested, applied: cap });
+    listClamps.add(1, { parameter: name });
+  }
+  return capped;
 }

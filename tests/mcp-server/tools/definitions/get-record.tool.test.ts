@@ -380,6 +380,9 @@ function withoutNewFields(structured: Record<string, unknown>): Record<string, u
     date_count: _dateCount,
     locations: _locations,
     location_count: _locationCount,
+    references: _references,
+    reference_count: _referenceCount,
+    copyright: _copyright,
     ...legacy
   } = record;
   legacy.additional_descriptions = (
@@ -420,6 +423,8 @@ function legacyOutput(
     updated: _updated,
     dates: _dates,
     locations: _locations,
+    references: _references,
+    copyright: _copyright,
     ...passThrough
   } = n;
   const entries = files.entries.slice(0, 25);
@@ -665,6 +670,56 @@ describe('zenodo_get_record — files', () => {
 });
 
 describe('zenodo_get_record — display caps', () => {
+  it('walks a bibliography in deposited order and carries multiline entries on both surfaces', async () => {
+    const references = Array.from({ length: 101 }, (_, i) => ({
+      reference: `Citation ${i}\nSecond line`,
+      identifier: `10.1234/${i}`,
+      scheme: 'doi',
+    }));
+    serveRecord('9', { id: '9', revision_id: 3, metadata: { references } });
+    let reply = await runToolContract(getRecord, { id: '9' });
+    expect(reply.structuredContent).toMatchObject({
+      record: { reference_count: 101, references: references.slice(0, 50) },
+    });
+    expect(contentText(reply)).toContain('### References (101)');
+    for (const offset of [50, 100]) {
+      const cursor = structured(reply).continuations?.find((c) => c.field === 'references')?.cursor;
+      expect(cursor).toBeTruthy();
+      reply = await runToolContract(getRecord, { id: '9', cursor });
+      expect(reply.structuredContent).toMatchObject({
+        window: { references: references.slice(offset, offset + 50) },
+      });
+      expect(contentText(reply)).toContain(`Citation ${offset}\n> Second line`);
+      expect(contentText(reply)).toContain(`10.1234/${offset}`);
+    }
+    expect(reply.structuredContent).not.toHaveProperty('continuations');
+  });
+
+  it('includes copyright and complete rights terms, omitting an absent bibliography', async () => {
+    serveRecord('9', {
+      id: '9',
+      metadata: {
+        copyright: 'Copyright 2026',
+        rights: [
+          {
+            title: { en: 'Custom' },
+            link: 'https://example.org/terms',
+            description: { en: 'First line\nSecond line' },
+          },
+        ],
+      },
+    });
+    const { result } = await call({ id: '9' });
+    expect(result.record?.copyright).toBe('Copyright 2026');
+    expect(result.record?.references).toBeUndefined();
+    expect(result.record?.reference_count).toBeUndefined();
+    expect(result.record?.rights).toEqual([
+      { title: 'Custom', url: 'https://example.org/terms', description: 'First line\nSecond line' },
+    ]);
+    expect(textOf(result)).toContain('https://example.org/terms');
+    expect(textOf(result)).toContain('> First line\n> Second line');
+    expect(textOf(result)).toContain('Copyright 2026');
+  });
   it('caps the description at 4,000 characters and reports the full length', async () => {
     const raw = recordFixture();
     raw.metadata = { ...raw.metadata, description: `<p>${'a'.repeat(4_500)}</p>` };
@@ -1230,10 +1285,10 @@ describe('zenodo_get_record — totals and continuations', () => {
 
   it('accepts a cursor with the same concept id it was issued under', async () => {
     serveRecord('5904105', notes);
-    const { result } = await call({ id: '10.5281/zenodo.5904105' });
+    const { result } = await call({ id: '5904105' });
     expect(result.resolved_from).toBe('concept_to_latest');
     const { result: next } = await call({
-      id: '10.5281/zenodo.5904105',
+      id: '5904105',
       cursor: result.continuations?.[0]?.cursor,
     });
     expect(next).toMatchObject({
@@ -1245,7 +1300,7 @@ describe('zenodo_get_record — totals and continuations', () => {
 
   it('names the version record id a concept id resolved to on every continuation', async () => {
     serveRecord('5904105', notes);
-    const result = await runToolContract(getRecord, { id: '10.5281/zenodo.5904105' });
+    const result = await runToolContract(getRecord, { id: '5904105' });
     expect(structured(result).continuations?.map((c) => c.id)).toEqual(['5904106']);
     expect(contentText(result)).toContain(
       '### Continuations (pass a cursor with id 5904106 for the next window)',
@@ -1354,7 +1409,7 @@ describe('zenodo_get_record — invalid_cursor', () => {
     ],
     [
       'a fractional offset',
-      encodeCursor({ offset: 2.5, limit: 25, recid: '5904106', rev: 6, field: 'creators' }),
+      b64(JSON.stringify({ offset: 2.5, limit: 25, recid: '5904106', rev: 6, field: 'creators' })),
     ],
     [
       'a cut-short cursor',

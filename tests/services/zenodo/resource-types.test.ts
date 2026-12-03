@@ -101,6 +101,13 @@ describe('filterResourceTypes', () => {
     expect(ids('journal spreadsheet')).toEqual([]);
   });
 
+  it.each(['ソフトウェア', 'ソフトウェア dataset', '???', '+'])(
+    'does not turn the nonblank query %j into browsing or a partial match',
+    (query) => {
+      expect(ids(query)).toEqual([]);
+    },
+  );
+
   it('returns copies, not the shared table', () => {
     const all = filterResourceTypes(undefined);
     all.pop();

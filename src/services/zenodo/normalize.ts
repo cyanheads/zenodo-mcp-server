@@ -163,8 +163,10 @@ export function normalizeRecord(raw: RawRecord): ZenodoRecord {
     rights: (m.rights ?? []).map((r) => ({
       ...opt('id', r.id),
       title: i18n(r.title) ?? r.id ?? '',
-      ...opt('url', r.props?.url),
+      ...opt('url', r.link || r.props?.url),
+      ...opt('description', i18n(r.description)),
     })),
+    ...opt('copyright', m.copyright),
     access: {
       status: raw.access?.status ?? 'unknown',
       ...opt('record', raw.access?.record),
@@ -183,6 +185,11 @@ export function normalizeRecord(raw: RawRecord): ZenodoRecord {
       ...opt('award_program', f.award?.program),
       ...opt('award_doi', identifierOf(f.award?.identifiers, 'doi')),
       ...opt('award_url', identifierOf(f.award?.identifiers, 'url')),
+    })),
+    references: (m.references ?? []).map(({ reference, scheme, identifier }) => ({
+      reference,
+      ...opt('scheme', scheme),
+      ...opt('identifier', identifier),
     })),
     related_identifiers: (m.related_identifiers ?? [])
       .filter((r) => r.identifier)

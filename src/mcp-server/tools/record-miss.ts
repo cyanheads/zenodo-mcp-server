@@ -24,12 +24,17 @@ export const TombstoneSchema = z
   .describe('Removal tombstone of a deleted record.');
 
 /** `miss_kind`, guidance, and (for a deleted record) the tombstone of a record GET that found nothing. */
-export function recordMiss(recid: string, lookup: Exclude<RecordLookup, { status: 'found' }>) {
+export function recordMiss(
+  recid: string,
+  lookup: Exclude<RecordLookup, { status: 'found' }> & { latestOf?: string },
+) {
   switch (lookup.status) {
     case 'not_found':
       return {
         miss_kind: 'not_found' as const,
-        guidance: `No Zenodo record has id ${recid}; it may never have existed. Search by title with zenodo_search_records, or by query doi:"10.5281/zenodo.${recid}" with all_versions true.`,
+        guidance: lookup.latestOf
+          ? `${recordNotFoundMessage(recid, lookup.latestOf)} Use the numeric record id to check the original release, or search by title with zenodo_search_records.`
+          : `No Zenodo record has id ${recid}; it may never have existed. Search by title with zenodo_search_records, or by query doi:"10.5281/zenodo.${recid}" with all_versions true.`,
       };
     case 'deleted': {
       const { tombstone } = lookup;
@@ -46,6 +51,13 @@ export function recordMiss(recid: string, lookup: Exclude<RecordLookup, { status
         guidance: `Record ${recid} exists but its metadata is restricted to authorized users and cannot be read anonymously.`,
       };
   }
+}
+
+/** Explains a missing exact record or a latest-version link that did not resolve. */
+export function recordNotFoundMessage(recid: string, latestOf?: string): string {
+  return latestOf === undefined
+    ? `No Zenodo record has id ${recid}.`
+    : `Zenodo did not return a latest version for record ${latestOf}.`;
 }
 
 /**

@@ -3,7 +3,7 @@
  * @module tests/scripts/bundle-content
  */
 import { describe, expect, it } from 'vitest';
-import { filterAgentDocEntries } from '../../scripts/clean-mcpb.js';
+import { filterAgentDocEntries, filterTestSuiteEntries } from '../../scripts/clean-mcpb.js';
 
 const {
   checkBundleEntries,
@@ -39,5 +39,23 @@ describe('desktop bundle agent documentation', () => {
     expect(filterAgentDocEntries([entry])).toEqual([entry]);
     expect(checkBundleEntries([entry], 'test.mcpb')).toHaveLength(1);
     expect(checkBundleEntries([entry], 'test.mcpb')[0]).toContain(entry);
+  });
+});
+
+describe('desktop bundle dependency test suites', () => {
+  it.each([
+    'node_modules/child/tests/fixtures/sample.json',
+    'node_modules/parent/node_modules/@scope/child/__tests__/fixture.json',
+    'node_modules/child/dist/example.spec.js',
+  ])('removes dependency test content: %s', (entry) => {
+    expect(filterTestSuiteEntries([entry])).toEqual([entry]);
+    expect(checkBundleEntries([entry], 'test.mcpb')).toHaveLength(1);
+    expect(checkBundleEntries([entry], 'test.mcpb')[0]).toContain(entry);
+  });
+
+  it('preserves nested runtime paths called tests', () => {
+    const entry = 'node_modules/child/dist/tests/index.js';
+    expect(filterTestSuiteEntries([entry])).toEqual([]);
+    expect(checkBundleEntries([entry], 'test.mcpb')).toEqual([]);
   });
 });

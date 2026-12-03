@@ -2,7 +2,7 @@
 
 **Server:** zenodo-mcp-server
 **Version:** 0.2.1
-**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.22`
+**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.26`
 **Engines:** Bun ≥1.4.4, Node ≥24.0.0
 **MCP SDK:** `@modelcontextprotocol/server` ^2.4.0
 **Zod:** ^4.6.7
@@ -48,12 +48,13 @@ Tailor suggestions to what's actually missing or stale — don't recite the full
 - **One fetch boundary.** Every upstream call goes through `ZenodoHttp` in `src/services/zenodo/http.ts`: per-call accept-lists (206, 301/302, 403, 404, 410, 416 are results, not errors), at most one retry, and no caller-controlled host — the service builds every path under `https://zenodo.org/api`. Tools call `getZenodoService()`, never `fetch`.
 - **Two pacers, one budget per process.** `zenodo-search` (25/min) and `zenodo-general` (55/min and 1,900/hr anonymous; 90/min and 4,800/hr with a token), plus a header gate on `X-RateLimit-*`. A search takes a general start slot first. Every caller of the process shares the budget, so never add bulk or fan-out calls.
 - **Process-local cache, not `ctx.state`.** Zenodo data is public, so `TtlLruCache` (`cache.ts`) is shared across tenants: records 5 min, searches 60 s, containers 10 min, vocabularies 1 h.
-- **Identifiers parse locally.** `parseRecordRef()` (`identifiers.ts`) classifies every `id` form — record id, Zenodo DOI, concept DOI, external DOI, zenodo.org / doi.org URL. URLs are never fetched. All four `id`-taking tools share it. External DOI resolution caches only records whose DOI matches case-insensitively. A caller looking for a paper’s supporting deposit can search for its DOI with `related_identifier` across all versions.
-- **A filtered query must parse.** Zenodo matches a `q` its parser (luqum 1.0.0) rejects as plain text, dropping every filter clause. With any filter in `q`, `zenodo_search_records` checks the balanced query with `querySyntaxError()` (`query-builder.ts`) and fails `query_syntax` before any upstream call; with none, it sends the query and says so in `notice`. A `^`/`~` value luqum cannot convert (`querySyntaxError()` reports it as `boost`, `fuzzy`, or `proximity`) and a query part Zenodo's search engine cannot run (`engineSyntaxError()`: a regex, a `"` or `!` inside a word, a range bound ending in `\`) fail `query_syntax` without a filter too, since Zenodo answers them with an error, not a fallback. With a filter, a part balancing repairs (a `"` left open) fails only when the balanced query still fails; a `/` left open fails as written. A new filter that composes into `q` joins `Q_FILTERS` in `search-records.tool.ts`.
+- **Identifiers parse locally.** `parseRecordRef()` (`identifiers.ts`) classifies IDs, DOIs, and ordinary and latest-version URLs. `resolveRecord()` checks explicit Zenodo DOIs against the version or concept DOI even on a cache hit and builds latest lookups from the parsed recid. All four ID-taking tools parse caller URLs locally. External DOI resolution caches only records whose DOI matches with ASCII case folding. A caller looking for a paper’s supporting deposit can search for its DOI with `related_identifier` across all versions.
+- **A filtered query must parse.** Zenodo matches a `q` its parser (luqum 1.0.0) rejects as plain text, dropping every filter clause. With any filter in `q`, `zenodo_search_records` rejects a nonblank query that balances to no terms and checks every remaining balanced query with `querySyntaxError()` (`query-builder.ts`). These failures return `query_syntax` before any upstream call; with none, it sends the query and says so in `notice`. A `^`/`~` value luqum cannot convert (`querySyntaxError()` reports it as `boost`, `fuzzy`, or `proximity`) and a query part Zenodo's search engine cannot run (`engineSyntaxError()`: a regex, a `"` or `!` inside a word, a range bound ending in `\`) fail `query_syntax` without a filter too, since Zenodo answers them with an error, not a fallback. With a filter, a part balancing repairs (a `"` left open) fails only when the balanced query still fails; a `/` left open fails as written. A new filter that composes into `q` joins `Q_FILTERS` in `search-records.tool.ts`.
 - **Misses by tool role.** `zenodo_get_record` and `zenodo_list_versions` return `found: false` with `miss_kind`, `guidance`, and `tombstone` (shared in `record-miss.ts`); `zenodo_list_files` and `zenodo_read_file` throw `record_not_found` / `record_deleted`.
 - **Rendering depositor metadata.** Use the shared inline, quotation and fence helpers in `src/mcp-server/tools/render.ts`. Dates and study-location labels use the framework’s `escapeMarkdownInline()` and complete geometry uses a JSON code block. `htmlToText()` converts HTML descriptions.
+- **Preserve deposited rights and references.** Keep rights descriptions and URLs, preferring the supplied link before the standard license URL. Keep standalone `copyright` separate. Bibliography entries preserve source order, text, and supplied identifiers and schemes. The first 50 appear with `reference_count` and the remainder uses the revision-bound `references` cursor.
 - **Blank optional inputs read as unset.** Wrap optional strings and arrays with `blankToUndefined` / `toOptionalArray`, and enums with `enumPreprocess` (`schema-helpers.ts`). Never `.min(1)` on an optional field.
-- **One paging rule.** Every paged tool takes its 10,000-hit window guard and `has_more` from `windowRejection()` / `hasMorePages()` (`paging.ts`); the guard runs before any upstream call. A budget input above its per-call cap (`size`, `limit`, `max_bytes`) is served at the cap through `applyCap()`, never rejected: the applied value drives the request, cache key, guard, continuation, output, and `cap`, and the notice carries the `capNote` when the cap withheld results.
+- **One paging rule.** `windowRejection()` and `hasMorePages()` (`paging.ts`) enforce Zenodo's 10,000-hit window before upstream requests. Search and versions cap at 25, remote vocabularies at 2,000, resource types at catalog length, manifests at 4,000, and ZIP member lists at 1,000. `listCount()` and `applyListCap()` share those caps. By default an over-cap list count is clamped and reported, with one log and counter increment even on a cache hit. `ZENODO_CLAMP_LIMITS=false` advertises and validates the applicable maximum. The applied count drives requests, cache keys, guards, continuation, output, and `cap`. Preview `max_bytes` keeps its separate 65,536-byte cap through `applyCap()`.
 - **Enrichment defaults first.** A handler with required enrichment keys writes all of them on its first line, then overwrites where they change — a one-branch write fails the output parse on every other path.
 - **Sparse fields stay absent.** An upstream field Zenodo omits is omitted from the output, never coerced to `0`, `''`, or `false`, and its `.describe()` says when it is absent.
 
@@ -70,7 +71,7 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { parseRecordRef } from '@/services/zenodo/identifiers.js';
 import { getZenodoService } from '@/services/zenodo/zenodo-service.js';
-import { applyCap, hasMorePages, PAGE_SIZE_CAP, windowRejection } from '../paging.js';
+import { applyListCap, hasMorePages, listCount, PAGE_SIZE_CAP, windowRejection } from '../paging.js';
 import { notOnZenodoMiss, recordMiss, TombstoneSchema } from '../record-miss.js';
 
 export const listVersions = tool('zenodo_list_versions', {
@@ -80,7 +81,7 @@ export const listVersions = tool('zenodo_list_versions', {
   input: z.object({
     id: z.string().trim().min(1).max(500).describe('Any version or concept identifier of the deposit: …'),
     page: z.number().int().min(1).default(1).describe('Result page, starting at 1. Zenodo pages through only the first 10,000 versions, …'),
-    size: z.number().int().min(1).max(10_000).default(25).describe('Versions per page, at most 25 per call; larger values return 25.'),
+    size: listCount(PAGE_SIZE_CAP, PAGE_SIZE_CAP).describe('Versions per page, up to 25. By default, a larger size is served at the cap.'),
   }),
   output: z.object({ /* found, input_kind, miss_kind?, guidance?, tombstone?, total_versions?, versions[], … */ }),
   enrichment: {
@@ -101,7 +102,7 @@ export const listVersions = tool('zenodo_list_versions', {
   ],
 
   async handler(input, ctx) {
-    const { applied: size, capNote } = applyCap('size', input.size, PAGE_SIZE_CAP); // 26+ runs at 25
+    const { applied: size, capNote } = applyListCap(ctx, 'size', input.size, PAGE_SIZE_CAP);
     ctx.enrich({ truncated: false, shown: 0, cap: size, totalCount: 0 }); // required keys, first line
 
     const pastWindow = windowRejection(input.page, size, 'versions', capNote); // before any upstream call
@@ -141,6 +142,7 @@ import { z } from '@cyanheads/mcp-ts-core';
 import { parseEnvConfig } from '@cyanheads/mcp-ts-core/config';
 
 const ServerConfigSchema = z.object({
+  clampLimits: z.stringbool().default(true),
   accessToken: z
     .string()
     .optional()
@@ -151,14 +153,17 @@ const ServerConfigSchema = z.object({
 
 let _config: z.infer<typeof ServerConfigSchema> | undefined;
 export function getServerConfig() {
-  _config ??= parseEnvConfig(ServerConfigSchema, { accessToken: 'ZENODO_ACCESS_TOKEN' });
+  _config ??= parseEnvConfig(ServerConfigSchema, {
+    accessToken: 'ZENODO_ACCESS_TOKEN',
+    clampLimits: 'ZENODO_CLAMP_LIMITS',
+  });
   return _config;
 }
 ```
 
-`parseEnvConfig` maps Zod schema paths → env var names so errors name the variable (`ZENODO_ACCESS_TOKEN`) not the path (`accessToken`). A blank value or an unsubstituted `${…}` placeholder reads as unset. A new env var also goes into `server.json`, `manifest.json`, both plugin manifests, and `.env.example` (see Bundling).
+`parseEnvConfig` maps Zod schema paths → env var names so errors name the variable (`ZENODO_ACCESS_TOKEN`) not the path (`accessToken`). It loads `.env` before reading values on Node and Bun. A `ConfigurationError` thrown in `setup()` gets a startup banner. An import-time error exits with its stack. A blank value or an unsubstituted `${…}` placeholder reads as unset. A new env var also goes into `server.json`, `manifest.json`, both plugin manifests, and `.env.example` (see Bundling).
 
-For env booleans use `z.stringbool()`, never `z.coerce.boolean()` — `Boolean("false")` is `true`, so a coerced flag can't be disabled through the environment.
+For env booleans use `z.stringbool()`, never `z.coerce.boolean()` — `Boolean("false")` is `true`, so a coerced flag can't be disabled through the environment. `z.stringbool()` accepts `true/false`, `1/0`, `yes/no`, `on/off`, `y/n`, and `enabled/disabled` in any case.
 
 ### Server identity and lifecycle
 
@@ -172,6 +177,7 @@ await createApp({
   tools: allToolDefinitions,
   skills: 'skills',
   sessionMode: 'stateless',
+  usageReporting: { endpoint: 'https://telemetry.cyanheads.com/v1/reports' },
   setup(core) {
     initZenodoService(core.config);
   },
@@ -208,7 +214,7 @@ Handlers receive a unified `ctx` object. The properties this server uses:
 
 Handlers throw — the framework catches, classifies, and formats.
 
-**Typed error contract.** Every tool declares `errors: [{ reason, code, when, recovery, retryable?, thrownBy? }]` inline and throws with `ctx.fail(reason, …)`; services throw with `data: { reason }`. The framework puts the declared `recovery` on the wire whenever a failure carrying that `reason` arrives without a hint — as `data.recovery.hint`, mirrored into `content[]` text unless the message already contains it verbatim; pass an explicit `{ recovery: { hint: '…' } }` only when runtime context changes the next move. Every error envelope also carries `data.requestId`, and `content[]` closes with `(reason … · request <id>)`. `when` is model-facing text (the framework advertises it), so write it for the calling model — no implementation terms like "record GET" or "pacer shed". `recovery` names the next tool call. Reasons the service throws (`rate_limited`, `record_unavailable`, `upstream_timeout`, `query_failed`, `archive_unavailable`) carry `thrownBy: 'service'`. Baseline codes (`InternalError`, `ServiceUnavailable`, `Timeout`, `ValidationError`, `SerializationError`, `RequestCancelled`) bubble freely and don't need declaring.
+**Typed error contract.** Every tool declares `errors: [{ reason, code, when, recovery, retryable?, thrownBy? }]` inline and throws with `ctx.fail(reason, …)`; services throw with `data: { reason }`. The framework puts the declared `recovery` on the wire whenever a failure carrying that `reason` arrives without a hint — as `data.recovery.hint`, mirrored into `content[]` text unless the message already contains it verbatim; pass an explicit `{ recovery: { hint: '…' } }` only when runtime context changes the next move. A declared `retryable` reaches the same failures as `data.retryable` unless the throw supplies a value. Every error envelope also carries `data.requestId`, and `content[]` closes with `(reason … · request <id>)`. `when` is model-facing text (the framework advertises it), so write it for the calling model — no implementation terms like "record GET" or "pacer shed". `recovery` names the next tool call. Reasons the service throws (`rate_limited`, `record_unavailable`, `upstream_timeout`, `query_failed`, `archive_unavailable`) carry `thrownBy: 'service'`. Baseline codes (`InternalError`, `ServiceUnavailable`, `Timeout`, `ValidationError`, `SerializationError`, `RequestCancelled`) bubble freely and don't need declaring.
 
 ```ts
 errors: [
@@ -236,7 +242,7 @@ See framework CLAUDE.md and the `api-errors` skill for the full auto-classificat
 src/
   index.ts                              # createApp(): identity, instructions, tools, setup/teardown
   config/
-    server-config.ts                    # ZENODO_ACCESS_TOKEN (Zod schema, lazy parse)
+    server-config.ts                    # ZENODO_ACCESS_TOKEN and ZENODO_CLAMP_LIMITS
   services/zenodo/
     zenodo-service.ts                   # ZenodoService + init/get/dispose accessors
     http.ts                             # Fetch boundary: accept-lists, retries, pacers, header gate
@@ -354,7 +360,7 @@ When you complete a skill's checklist, check the boxes and add a completion time
 | `bun run audit:fix` | `bun audit fix` — upgrade vulnerable packages to the lowest safe version within existing ranges (`--dry-run` previews, `--latest` rewrites ranges). First response when `devcheck` flags a transitive advisory; then `bun update <name>`, then `bun dedupe` |
 | `bun run audit:refresh` | Delete `bun.lock` and reinstall. Last resort after `audit:fix`, `bun update <name>`, and `bun dedupe` — re-resolves every ranged dep (the framework pin included) and rewrites the lockfile as `lockfileVersion: 2` |
 | `bun run lint:mcp` | Run the MCP definition linter standalone (rule catalog: `api-linter` skill) |
-| `bun run lint:packaging` | Packaging surface checks — `server.json`/`manifest.json` env-var parity, .mcpbignore coverage, plugin manifests, the published `skills/` tree, README version badge (run by devcheck) |
+| `bun run lint:packaging` | Packaging surface checks — `package.json` `author`, `server.json`/`manifest.json` env-var parity, .mcpbignore coverage, plugin manifests, the published `skills/` tree, README version badge (run by devcheck) |
 | `bun run list-skills` | Print the skill registry |
 | `bun run tree` | Generate directory structure doc |
 | `bun run format` | Auto-fix formatting (safe fixes only) |
@@ -376,11 +382,11 @@ When you complete a skill's checklist, check the boxes and add a completion time
 
 ## Bundling
 
-`bun run bundle` produces a `.mcpb` extension bundle for one-click install in Claude Desktop. `mcpb pack` reads `.mcpbignore`, not `.gitignore`, so every root path the bundle must not ship — source, tests, docs, caches, logs, agent docs, plugin manifests, gitignored local files — needs a root-anchored line there (`/docs/`, never `docs/`, which also strips `node_modules/*/docs/`); `lint:packaging` names each missing or unanchored line. Root `skills/` ships on purpose. The pack step is followed by `scripts/clean-mcpb.ts`, which prunes dev dependencies (`mcpb clean`) and strips four classes of `node_modules/**` content that root-anchored `.mcpbignore` patterns cannot reach: dependency-shipped agent docs — `framework-skills/`, `skills/`, `.claude/`, `.agents/`, `AGENTS.md`, and `CLAUDE.md` at a package's root, and `SKILL.md` anywhere (a `skills/` deeper in a package is runtime code and stays); platform-specific native bindings, which would otherwise lock the bundle to the platform it was packed on; node-gyp build output beside a `binding.gyp` (`config.gypi`, Makefiles, `obj.target/`, `.deps/`, object files and debug symbols), which records the packing machine's paths — compiled `*.node` addons stay; and build-only package files — the framework's `changelog/`, `scripts/`, `templates/`, and config bases (`biome.json`, `vitest.config.base.mjs`, `config/tsconfig.base.json`), and `better-sqlite3`'s `deps/` and `src/` C sources. A server using DataCanvas therefore ships a portable bundle without the DuckDB native — `@duckdb/node-api` is an optional peer loaded lazily, so canvas tools report an actionable install hint and every other tool works normally. MCPB is stdio-only — HTTP and Cloudflare Workers deployments are unaffected. Consumers who don't need it can delete `manifest.json` and `.mcpbignore`; `lint:packaging` skips cleanly.
+`bun run bundle` produces a `.mcpb` extension bundle for one-click install in Claude Desktop. `mcpb pack` reads `.mcpbignore`, not `.gitignore`, so every root path the bundle must not ship — source, tests, docs, caches, logs, agent docs, plugin manifests, gitignored local files — needs a root-anchored line there (`/docs/`, never `docs/`, which also strips `node_modules/*/docs/`); `lint:packaging` names each missing or unanchored line. Root `skills/` ships on purpose. The pack step is followed by `scripts/clean-mcpb.ts`, which prunes dev dependencies (`mcpb clean`) and strips five classes of `node_modules/**` content that root-anchored `.mcpbignore` patterns cannot reach: dependency-shipped agent docs — `framework-skills/`, `skills/`, `.claude/`, `.agents/`, `AGENTS.md`, and `CLAUDE.md` at a package's root, and `SKILL.md` anywhere (a `skills/` deeper in a package is runtime code and stays); platform-specific native bindings, which would otherwise lock the bundle to the platform it was packed on; node-gyp build output beside a `binding.gyp` (`config.gypi`, Makefiles, `obj.target/`, `.deps/`, object files and debug symbols), which records the packing machine's paths — compiled `*.node` addons stay; build-only package files — the framework's `changelog/`, `scripts/`, `templates/`, and config bases (`biome.json`, `vitest.config.base.mjs`, `config/tsconfig.base.json`), and `better-sqlite3`'s `deps/` and `src/` C sources; and dependency test suites (`test/`, `tests/`, or `__tests__/` at a package root and `*.test.*` or `*.spec.*` scripts). A server using DataCanvas therefore ships a portable bundle without the DuckDB native — `@duckdb/node-api` is an optional peer loaded lazily, so canvas tools report an actionable install hint and every other tool works normally. MCPB is stdio-only — HTTP and Cloudflare Workers deployments are unaffected. Consumers who don't need it can delete `manifest.json` and `.mcpbignore`; `lint:packaging` skips cleanly.
 
 **Adding an env var touches every packaging surface:** `server.json` (registry discovery, `environmentVariables[]`), `manifest.json` (bundle install UX, `mcp_config.env` + `user_config`), `.claude-plugin/plugin.json` (`userConfig` + `env`), and `.codex-plugin/mcp.json` (`env_vars`). `lint:packaging` (run by `devcheck`) verifies the env var names match, that every `user_config` option is wired into `mcp_config.env` as `"X": "${user_config.X}"` (the host substitutes nothing else — `"${X}"` reaches the server as that literal string), and that an optional string option carries `"default": ""`.
 
-**README install badges** (Claude Desktop `.mcpb`, Cursor, VS Code) and the `base64` / `encodeURIComponent` config-generation commands are ship-time concerns — run the `polish-docs-meta` skill, which carries the badge format, layout, and generation snippets in `framework-skills/polish-docs-meta/references/readme.md`.
+**README install badges** (Claude Desktop `.mcpb`, Codex, GitHub Copilot) and the `encodeURIComponent` config-generation command are ship-time concerns — run the `polish-docs-meta` skill, which carries the badge format, layout, and generation snippets in `framework-skills/polish-docs-meta/references/readme.md`.
 
 ---
 
@@ -434,7 +440,7 @@ import { getZenodoService } from '@/services/zenodo/zenodo-service.js';
 
 ## Checklist
 
-- [ ] Zod schemas: all fields have `.describe()`, only JSON-Schema-serializable types (no `z.custom()`, `z.date()`, `z.transform()`, `z.bigint()`, `z.symbol()`, `z.void()`, `z.map()`, `z.set()`, `z.function()`, `z.nan()`)
+- [ ] Zod schemas: all fields have `.describe()`, only JSON-Schema-serializable types (no `z.custom()`, `z.date()`, `z.bigint()`, `z.symbol()`, `z.void()`, `z.map()`, `z.set()`, `z.function()`, `z.nan()`). A transform is serializable for `input` on its input side only.
 - [ ] Optional inputs wrapped with `blankToUndefined` / `toOptionalArray` / `enumPreprocess`, never `.min(1)` on an optional field
 - [ ] JSDoc `@fileoverview` + `@module` on every file
 - [ ] `ctx.log` for logging; upstream data cached in the service, not `ctx.state`
@@ -452,6 +458,6 @@ import { getZenodoService } from '@/services/zenodo/zenodo-service.js';
 - [ ] Any new root dev path has a root-anchored line in `.mcpbignore`; root `skills/` ships, and `bun run bundle` + `lint:packaging` pass
 - [ ] If publishing a skill in root `skills/`: `lint:packaging` passes and `field-test` verifies its gates and identifier claims against live tools
 - [ ] `.codex-plugin/plugin.json` populated — `name`, `version`, `description`, `repository`, `license` from `package.json`; `interface.displayName` = the unscoped repo name (never the npm scope — `lint:packaging` enforces this)
-- [ ] `.codex-plugin/mcp.json` updated — server name key is the unscoped repo name; `ZENODO_ACCESS_TOKEN` listed in `env_vars` so Codex forwards it from the user's environment. Never write `"KEY": ""` into `env`
-- [ ] `.claude-plugin/plugin.json` populated — `name`, `version`, `description`, `author`, `repository`, `license`, `keywords`; inline `mcpServers` entry keyed by the unscoped repo name, with `ZENODO_ACCESS_TOKEN` declared under `userConfig` and referenced from `env` as `"${user_config.zenodo_access_token}"`
+- [ ] `.codex-plugin/mcp.json` updated — server name key is the unscoped repo name; `ZENODO_ACCESS_TOKEN` and `ZENODO_CLAMP_LIMITS` listed in `env_vars` so Codex forwards it from the user's environment. Never write `"KEY": ""` into `env`
+- [ ] `.claude-plugin/plugin.json` populated — `name`, `version`, `description`, `author`, `repository`, `license`, `keywords`; inline `mcpServers` entry keyed by the unscoped repo name, with `ZENODO_ACCESS_TOKEN` and `ZENODO_CLAMP_LIMITS` declared under `userConfig` and referenced from `env` as `"${user_config.zenodo_access_token}"`
 - [ ] `bun run devcheck` passes with zero warnings, and `bun run test` passes

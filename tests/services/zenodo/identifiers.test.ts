@@ -82,7 +82,14 @@ describe('parseRecordRef — accepted forms', () => {
     ['“10.5281/zenodo.591564”', '591564', 'zenodo_doi'],
     ['<"22705923">', '22705923', 'record_id'],
   ] as const)('%j → recid %s (%s)', (raw, recid, inputKind) => {
-    expect(parseRecordRef(raw)).toEqual({ kind: 'recid', recid, inputKind });
+    expect(parseRecordRef(raw)).toEqual({
+      kind: 'recid',
+      recid,
+      inputKind,
+      ...(raw.includes('10.5281/')
+        ? { doi: raw.includes('/ZENODO.') ? `10.5281/ZENODO.${recid}` : `10.5281/zenodo.${recid}` }
+        : {}),
+    });
   });
 
   it.each([
@@ -102,12 +109,26 @@ describe('parseRecordRef — accepted forms', () => {
       '22705923',
     ],
     ['https://zenodo.org/api/records/22705923', '22705923'],
-    ['https://zenodo.org/api/records/22705923/versions/latest', '22705923'],
     ['https://zenodo.org/doi/10.5281/zenodo.591564', '591564'],
     ['https://zenodo.org/badge/DOI/10.5281/zenodo.591564.svg', '591564'],
     ['<https://zenodo.org/records/1>', '1'],
   ])('URL %s → recid %s', (raw, recid) => {
-    expect(parseRecordRef(raw)).toEqual({ kind: 'recid', recid, inputKind: 'url' });
+    expect(parseRecordRef(raw)).toEqual({
+      kind: 'recid',
+      recid,
+      inputKind: 'url',
+      ...(raw.includes('10.5281/')
+        ? { doi: raw.includes('/ZENODO.') ? `10.5281/ZENODO.${recid}` : `10.5281/zenodo.${recid}` }
+        : {}),
+    });
+  });
+
+  it.each([
+    'https://zenodo.org/records/20510517/latest',
+    'https://zenodo.org/api/records/20510517/versions/latest/',
+    '<https://www.zenodo.org/records/20510517/latest?download=1#files>.',
+  ])('recognizes the latest link %s', (raw) => {
+    expect(parseRecordRef(raw)).toEqual({ kind: 'latest', recid: '20510517', inputKind: 'url' });
   });
 
   it('classifies another DOI as external, keeping the as-given form', () => {
@@ -155,7 +176,12 @@ describe('parseRecordRef — accepted forms', () => {
   ] as const)(
     'strips wrapping and trailing punctuation in any order: %j',
     (raw, recid, inputKind) => {
-      expect(parseRecordRef(raw)).toEqual({ kind: 'recid', recid, inputKind });
+      expect(parseRecordRef(raw)).toEqual({
+        kind: 'recid',
+        recid,
+        inputKind,
+        ...(raw.includes('10.5281/') ? { doi: `10.5281/zenodo.${recid}` } : {}),
+      });
     },
   );
 
@@ -185,6 +211,7 @@ describe('parseRecordRef — accepted forms', () => {
       kind: 'recid',
       recid: '591564',
       inputKind: 'url',
+      doi: '10.5281/zenodo.591564',
     });
   });
 });

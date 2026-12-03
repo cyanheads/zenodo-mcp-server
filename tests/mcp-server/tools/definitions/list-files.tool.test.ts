@@ -75,6 +75,7 @@ afterEach(() => {
   disposeZenodoService();
   fm.restore();
   vi.useRealTimers();
+  expect(fm.calls.filter(({ route }) => !route)).toEqual([]);
 });
 
 const paths = () => fm.calls.map((c) => new URL(c.request.url).pathname);
@@ -299,7 +300,7 @@ describe('zenodo_list_files — manifest', () => {
   });
 });
 
-describe('zenodo_list_files — the 200-entry limit cap', () => {
+describe('zenodo_list_files — manifest and archive caps', () => {
   /** A 450-file manifest: data/part-001.csv … data/part-450.csv. */
   const bigRecord = () => withFiles(recordFixture(), 450);
   const partKeys = (from: number, count: number) =>
@@ -308,83 +309,101 @@ describe('zenodo_list_files — the 200-entry limit cap', () => {
   const LISTING_CUT =
     'Zenodo lists at most 1,000 entries of an archive, so some members are missing from this listing; download the archive from archive.download_url for the complete list.';
 
-  it('serves exactly 200 entries at limit 200, with no cap note', async () => {
-    serveRecord('22705923', bigRecord);
-    const { result, enrichment } = await call({ id: '22705923', limit: 200 });
+  it('serves an exact-cap manifest page with no cap note', async () => {
+    serveRecord('22705923', () => withFiles(recordFixture(), 4_050));
+    const { result, enrichment } = await call({ id: '22705923', limit: 4_000 });
     expect(result).toMatchObject({
       offset: 0,
-      limit: 200,
-      matched: 450,
+      limit: 4_000,
+      matched: 4_050,
       has_more: true,
-      next_offset: 200,
+      next_offset: 4_000,
     });
-    expect(result.entries?.map((e) => e.key)).toEqual(partKeys(1, 200));
+    expect(result.entries?.map((e) => e.key)).toEqual(partKeys(1, 4_000));
     expect(enrichment).toEqual({
       truncated: true,
-      shown: 200,
-      cap: 200,
-      totalCount: 450,
-      notice: 'Showing 200 of 450; call again with offset 200.',
+      shown: 4_000,
+      cap: 4_000,
+      totalCount: 4_050,
+      notice: 'Showing 4000 of 4,050; call again with offset 4000.',
     });
   });
 
-  it('returns every file of a small manifest at limit 201, reporting limit 200 and no cap note', async () => {
+  it('returns every file of a small manifest and discloses an applied cap', async () => {
     serveRecord('22917909', csvRecord);
-    const { result, enrichment } = await call({ id: '22917909', limit: 201 });
-    expect(result).toMatchObject({ offset: 0, limit: 200, matched: 9, has_more: false });
+    const { result, enrichment } = await call({ id: '22917909', limit: 4_001 });
+    expect(result).toMatchObject({ offset: 0, limit: 4_000, matched: 9, has_more: false });
     expect(result.entries).toHaveLength(9);
     expect(result).not.toHaveProperty('next_offset');
-    expect(enrichment).toEqual({ truncated: false, shown: 9, cap: 200, totalCount: 9 });
+    expect(enrichment).toEqual({
+      truncated: false,
+      shown: 9,
+      cap: 4_000,
+      totalCount: 9,
+      notice: 'limit 4001 is capped at 4000 per call.',
+    });
   });
 
-  it('walks a 450-file manifest at limit 500 in pages of 200, each next_offset parsing back at limit 500', async () => {
-    serveRecord('22705923', bigRecord);
-    const note = 'limit 500 is capped at 200 per call';
+  it('walks a large manifest at the cap without skipping or repeating entries', async () => {
+    serveRecord('22705923', () => withFiles(recordFixture(), 8_050));
+    const limit = 10_001;
+    const note = 'limit 10001 is capped at 4000 per call';
 
-    const first = await call({ id: '22705923', limit: 500 });
+    const first = await call({ id: '22705923', limit });
     expect(first.result).toMatchObject({
       offset: 0,
-      limit: 200,
-      matched: 450,
+      limit: 4_000,
+      matched: 8_050,
       has_more: true,
-      next_offset: 200,
+      next_offset: 4_000,
     });
     expect(first.enrichment).toEqual({
       truncated: true,
-      shown: 200,
-      cap: 200,
-      totalCount: 450,
-      notice: `Showing 200 of 450 (${note}); call again with offset 200.`,
+      shown: 4_000,
+      cap: 4_000,
+      totalCount: 8_050,
+      notice: `Showing 4000 of 8,050 (${note}); call again with offset 4000.`,
     });
 
-    const second = await call({ id: '22705923', limit: 500, offset: first.result.next_offset });
+    const second = await call({ id: '22705923', limit, offset: first.result.next_offset });
     expect(second.result).toMatchObject({
-      offset: 200,
-      limit: 200,
+      offset: 4_000,
+      limit: 4_000,
       has_more: true,
-      next_offset: 400,
+      next_offset: 8_000,
     });
     expect(second.enrichment.notice).toBe(
-      `Showing 200 of 450 (${note}); call again with offset 400.`,
+      `Showing 4000 of 8,050 (${note}); call again with offset 8000.`,
     );
 
-    const last = await call({ id: '22705923', limit: 500, offset: second.result.next_offset });
-    expect(last.result).toMatchObject({ offset: 400, limit: 200, matched: 450, has_more: false });
+    const last = await call({ id: '22705923', limit, offset: second.result.next_offset });
+    expect(last.result).toMatchObject({
+      offset: 8_000,
+      limit: 4_000,
+      matched: 8_050,
+      has_more: false,
+    });
     expect(last.result).not.toHaveProperty('next_offset');
-    expect(last.enrichment).toEqual({ truncated: false, shown: 50, cap: 200, totalCount: 450 });
+    expect(last.enrichment).toEqual({
+      truncated: false,
+      shown: 50,
+      cap: 4_000,
+      totalCount: 8_050,
+      notice: `${note}.`,
+    });
 
     const keys = [first, second, last].flatMap((p) => (p.result.entries ?? []).map((e) => e.key));
-    expect(keys).toEqual(partKeys(1, 450));
+    expect(keys).toEqual(partKeys(1, 8_050));
     expect(fm.calls).toHaveLength(1);
   });
 
-  it('pages a key_contains match set larger than the cap at the applied limit', async () => {
+  it('pages a key_contains match set from a nonzero offset', async () => {
     serveRecord('22705923', bigRecord);
     const { result, enrichment } = await call({
       id: '22705923',
       key_contains: 'PART-',
       offset: 100,
-      limit: 1_000,
+      limit: 200,
     });
     expect(result).toMatchObject({
       key_contains: 'PART-',
@@ -395,42 +414,31 @@ describe('zenodo_list_files — the 200-entry limit cap', () => {
       next_offset: 300,
     });
     expect(result.entries?.map((e) => e.key)).toEqual(partKeys(101, 200));
-    expect(enrichment.notice).toBe(
-      'Showing 200 of 450 (limit 1000 is capped at 200 per call); call again with offset 300.',
-    );
+    expect(enrichment.notice).toBe('Showing 200 of 450; call again with offset 300.');
   });
 
-  it('reports an offset past the end at an over-cap limit without the cap note', async () => {
+  it('reports an offset past the end along with an applied cap', async () => {
     serveRecord('22705923', bigRecord);
-    const { result, enrichment } = await call({ id: '22705923', offset: 450, limit: 500 });
-    expect(result).toMatchObject({ offset: 450, limit: 200, matched: 450, has_more: false });
+    const { result, enrichment } = await call({ id: '22705923', offset: 450, limit: 4_001 });
+    expect(result).toMatchObject({ offset: 450, limit: 4_000, matched: 450, has_more: false });
     expect(result.entries).toEqual([]);
     expect(enrichment).toEqual({
       truncated: false,
       shown: 0,
-      cap: 200,
+      cap: 4_000,
       totalCount: 450,
-      notice: 'Offset 450 is past the last of 450 files; call again with a lower offset.',
+      notice:
+        'Offset 450 is past the last of 450 files; call again with a lower offset. limit 4001 is capped at 4000 per call.',
     });
   });
 
-  it('serves the 10,000 ceiling at 200', async () => {
-    serveRecord('22705923', bigRecord);
-    const { result, enrichment } = await call({ id: '22705923', limit: 10_000 });
-    expect(result).toMatchObject({ limit: 200, next_offset: 200 });
-    expect(result.entries).toHaveLength(200);
-    expect(enrichment.notice).toBe(
-      'Showing 200 of 450 (limit 10000 is capped at 200 per call); call again with offset 200.',
-    );
-  });
-
-  it('walks a cut archive listing at an over-cap limit through every member, in pages of 200', async () => {
+  it('walks a cut archive listing through every member in requested pages of 200', async () => {
     serveRecord('22705923', recordFixture);
     serveContainer(SKLEARN_CONTAINER, containerBody(857, 143));
     const pages: Awaited<ReturnType<typeof call>>[] = [];
     let offset: number | undefined = 0;
     while (offset !== undefined && pages.length < 10) {
-      const page = await call({ id: '22705923', archive_key: SKLEARN_ZIP, limit: 1_000, offset });
+      const page = await call({ id: '22705923', archive_key: SKLEARN_ZIP, limit: 200, offset });
       pages.push(page);
       offset = page.result.next_offset;
     }
@@ -445,7 +453,7 @@ describe('zenodo_list_files — the 200-entry limit cap', () => {
     ]);
     expect(pages.every((p) => p.result.limit === 200 && p.enrichment.cap === 200)).toBe(true);
     expect(pages[0]?.enrichment.notice).toBe(
-      `${LISTING_CUT} Showing 200 of 857 (limit 1000 is capped at 200 per call); call again with offset 200.`,
+      `${LISTING_CUT} Showing 200 of 857; call again with offset 200.`,
     );
     expect(pages[4]?.enrichment).toEqual({
       truncated: false,
@@ -461,6 +469,25 @@ describe('zenodo_list_files — the 200-entry limit cap', () => {
         (_, i) => `scikit-learn-1.9.1/sklearn/module_${String(i).padStart(3, '0')}.py`,
       ),
     );
+    expect(paths().filter((p) => p.endsWith('/container'))).toHaveLength(1);
+
+    const combined = await runToolContract(listFiles, {
+      id: '22705923',
+      archive_key: SKLEARN_ZIP,
+      limit: 1_001,
+    });
+    const notice = `${LISTING_CUT} limit 1001 is capped at 1000 per call.`;
+    expect(combined.structuredContent).toMatchObject({
+      limit: 1_000,
+      cap: 1_000,
+      has_more: false,
+      shown: 857,
+      notice,
+    });
+    expect(combined.structuredContent).toHaveProperty('members.length', 857);
+    expect(
+      combined.content.some((item) => item.type === 'text' && item.text.includes(notice)),
+    ).toBe(true);
     expect(paths().filter((p) => p.endsWith('/container'))).toHaveLength(1);
   });
 });
@@ -984,37 +1011,40 @@ describe('zenodo_list_files — runToolContract (production output + enrichment 
     expect((result.content[0] as { text: string }).text).toContain(recovery('record_deleted'));
   });
 
-  it('serves a limit above 200 at 200, carrying the applied limit and the cap note on both surfaces', async () => {
-    serveRecord('22705923', () => withFiles(recordFixture(), 450));
-    const result = await runToolContract(listFiles, { id: '22705923', limit: 201 });
+  it('reports the applied manifest limit and cap note on both surfaces', async () => {
+    serveRecord('22705923', () => withFiles(recordFixture(), 4_050));
+    const result = await runToolContract(listFiles, { id: '22705923', limit: 4_001 });
     expect(result.isError).toBeFalsy();
     const notice =
-      'Showing 200 of 450 (limit 201 is capped at 200 per call); call again with offset 200.';
+      'Showing 4000 of 4,050 (limit 4001 is capped at 4000 per call); call again with offset 4000.';
     expect(result.structuredContent).toMatchObject({
-      limit: 200,
+      limit: 4_000,
       has_more: true,
-      next_offset: 200,
+      next_offset: 4_000,
       truncated: true,
-      shown: 200,
-      cap: 200,
-      totalCount: 450,
+      shown: 4_000,
+      cap: 4_000,
+      totalCount: 4_050,
       notice,
     });
     const text = result.content.map((b) => (b as { text: string }).text).join('\n');
     expect(text).toContain(
-      '**Matched:** 450 | **Offset:** 0 | **Limit:** 200 | **Has more:** true | **Next offset:** 200',
+      '**Matched:** 4050 | **Offset:** 0 | **Limit:** 4000 | **Has more:** true | **Next offset:** 4000',
     );
     expect(text).toContain(notice);
   });
 
-  it.each([10_001, 0])('rejects limit %i at the schema, before any request', async (limit) => {
-    const result = await runToolContract(listFiles, { id: '22705923', limit });
-    expect(result.isError).toBe(true);
-    expect(result.structuredContent).toMatchObject({
-      error: { code: JsonRpcErrorCode.InvalidParams },
-    });
-    expect(fm.calls).toHaveLength(0);
-  });
+  it.each([Number.MAX_SAFE_INTEGER + 1, 0, 1.5])(
+    'rejects limit %i at the schema, before any request',
+    async (limit) => {
+      const result = await runToolContract(listFiles, { id: '22705923', limit });
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        error: { code: JsonRpcErrorCode.InvalidParams },
+      });
+      expect(fm.calls).toHaveLength(0);
+    },
+  );
 });
 
 describe('zenodo_list_files — format()', () => {

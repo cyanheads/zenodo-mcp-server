@@ -13,6 +13,12 @@ const ServerConfigSchema = z.object({
     .describe(
       'Zenodo personal access token (created with no scopes). Raises the global rate limit; tool behavior and page sizes are unchanged.',
     ),
+  clampLimits: z
+    .stringbool()
+    .default(true)
+    .describe(
+      'Serve over-cap list counts at the cap. Set false to reject them at input validation.',
+    ),
 });
 
 export type ServerConfig = z.infer<typeof ServerConfigSchema>;
@@ -21,6 +27,9 @@ let _config: ServerConfig | undefined;
 
 /** Parsed server config. A blank or unsubstituted `${…}` token reads as unset. */
 export function getServerConfig(): ServerConfig {
-  _config ??= parseEnvConfig(ServerConfigSchema, { accessToken: 'ZENODO_ACCESS_TOKEN' });
+  _config ??= parseEnvConfig(ServerConfigSchema, {
+    accessToken: 'ZENODO_ACCESS_TOKEN',
+    clampLimits: 'ZENODO_CLAMP_LIMITS',
+  });
   return _config;
 }

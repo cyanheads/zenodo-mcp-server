@@ -7,16 +7,18 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { getServerConfig } from '@/config/server-config.js';
 import { parseRecordRef } from '@/services/zenodo/identifiers.js';
 import { isZip, previewMode } from '@/services/zenodo/text-preview.js';
-import type { ZenodoRecord } from '@/services/zenodo/types.js';
 import { getZenodoService } from '@/services/zenodo/zenodo-service.js';
-import { applyCap } from '../paging.js';
+import { applyListCap, listCount } from '../paging.js';
+import { recordNotFoundMessage } from '../record-miss.js';
 import { inline } from '../render.js';
 import { blankToUndefined } from '../schema-helpers.js';
 
-/** Entries per page: a larger `limit` is served at this many. */
-const LIMIT_CAP = 200;
+const MANIFEST_LIMIT_CAP = 4_000;
+/** Zenodo's container listing includes at most this many nodes, including directories. */
+const ARCHIVE_LIMIT_CAP = 1_000;
 
 /** True when zenodo_read_file reads the file rather than refusing it unread. */
 const readsAsText = (key: string, mimetype: string | undefined) =>
@@ -32,39 +34,47 @@ function pageOf<T>(items: T[], offset: number, limit: number) {
   return { slice, matched: items.length, hasMore, nextOffset: offset + limit };
 }
 
+const FilesInput = z.strictObject({
+  id: z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .describe(
+      'The deposit: a record id (22705923), a Zenodo DOI (10.5281/zenodo.22705923), another DOI registered to a Zenodo record, or a zenodo.org or doi.org URL. A concept id or latest-version link lists the latest version’s files.',
+    ),
+  archive_key: z
+    .preprocess(blankToUndefined, z.string().max(1000).optional())
+    .describe(
+      'Exact .zip key from the manifest to list its members. If Zenodo refuses the listing (HTTP 403), archive_unavailable gives the archive download URL. Omit to list the manifest.',
+    ),
+  key_contains: z
+    .preprocess(blankToUndefined, z.string().max(200).optional())
+    .describe(
+      'Case-insensitive substring filter on file keys (manifest) or member paths (archive), applied before paging.',
+    ),
+  offset: z.number().int().min(0).default(0).describe('Entries to skip before this page.'),
+  limit: listCount(MANIFEST_LIMIT_CAP, 50).describe(
+    `Entries per page, up to ${MANIFEST_LIMIT_CAP} for a manifest or ${ARCHIVE_LIMIT_CAP} for a ZIP listing. By default, a larger limit is served at the applicable cap.`,
+  ),
+});
+
 export const listFiles = tool('zenodo_list_files', {
   title: 'List Zenodo record files',
   description:
     "Page through a Zenodo deposit's file manifest (key, size, MIME type, MD5, download URL, previewability), optionally filtered by a substring of the file key, or list the members inside one of its .zip files by setting archive_key. Restricted and embargoed files return the access status and embargo date with no entries. Read a small text file or ZIP member with zenodo_read_file.",
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
-  input: z.object({
-    id: z
-      .string()
-      .trim()
-      .min(1)
-      .max(500)
-      .describe(
-        'The deposit: a record id (22705923), a Zenodo DOI (10.5281/zenodo.22705923), another DOI registered to a Zenodo record, or a zenodo.org/records or doi.org URL. A concept id lists the latest version’s files.',
-      ),
-    archive_key: z
-      .preprocess(blankToUndefined, z.string().max(1000).optional())
-      .describe(
-        'Exact .zip key from the manifest to list its members. If Zenodo refuses the listing (HTTP 403), archive_unavailable gives the archive download URL. Omit to list the manifest.',
-      ),
-    key_contains: z
-      .preprocess(blankToUndefined, z.string().max(200).optional())
-      .describe(
-        'Case-insensitive substring filter on file keys (manifest) or member paths (archive), applied before paging.',
-      ),
-    offset: z.number().int().min(0).default(0).describe('Entries to skip before this page.'),
-    limit: z
-      .number()
-      .int()
-      .min(1)
-      .max(10_000)
-      .default(50)
-      .describe('Entries per page, at most 200 per call; larger values return 200.'),
-  }),
+  input: getServerConfig().clampLimits
+    ? FilesInput
+    : FilesInput.refine(({ archive_key, limit }) => !archive_key || limit <= ARCHIVE_LIMIT_CAP, {
+        path: ['limit'],
+        message: `ZIP listing limit must be at most ${ARCHIVE_LIMIT_CAP}.`,
+      }).meta({
+        anyOf: [
+          { properties: { archive_key: { type: 'string', pattern: '^\\s*$' } } },
+          { properties: { limit: { maximum: ARCHIVE_LIMIT_CAP } } },
+        ],
+      }),
   output: z.object({
     recid: z
       .string()
@@ -83,7 +93,7 @@ export const listFiles = tool('zenodo_list_files', {
     files_enabled: z.boolean().describe('False for a metadata-only deposit.'),
     key_contains: z.string().optional().describe('The key filter applied, when set.'),
     offset: z.number().describe('Entries skipped before this page.'),
-    limit: z.number().describe('Page size applied: limit, or 200 when limit asked for more.'),
+    limit: z.number().describe('Page size applied after the cap for a manifest or ZIP listing.'),
     matched: z.number().describe('Entries matching the filter, before paging.'),
     has_more: z.boolean().describe('True when more matching entries follow this page.'),
     next_offset: z.number().optional().describe('Offset of the next page, when has_more.'),
@@ -161,13 +171,13 @@ export const listFiles = tool('zenodo_list_files', {
   enrichment: {
     truncated: z.boolean().describe('True when more matching entries follow this page.'),
     shown: z.number().describe('Entries returned on this page.'),
-    cap: z.number().describe('Page size applied (at most 200).'),
+    cap: z.number().describe('Page size applied after the cap for a manifest or ZIP listing.'),
     totalCount: z.number().describe('Entries matching the filter, before paging.'),
     notice: z
       .string()
       .optional()
       .describe(
-        'File access notes, empty-filter guidance, listing caps, the 200-per-call limit cap, or paging guidance.',
+        'File access notes, empty-filter guidance, per-call or upstream listing caps, or paging guidance.',
       ),
   },
   errors: [
@@ -181,7 +191,7 @@ export const listFiles = tool('zenodo_list_files', {
     {
       reason: 'record_not_found',
       code: JsonRpcErrorCode.NotFound,
-      when: 'The record 404s, its metadata is restricted, or a non-Zenodo DOI is not registered to a record',
+      when: 'Zenodo cannot find the record or latest version, its metadata is restricted, or the DOI does not match a Zenodo record',
       recovery:
         'Check the id with zenodo_get_record, or find the deposit with zenodo_search_records.',
     },
@@ -233,7 +243,9 @@ export const listFiles = tool('zenodo_list_files', {
   ],
 
   async handler(input, ctx) {
-    const { applied: limit, capNote } = applyCap('limit', input.limit, LIMIT_CAP);
+    const archiveKey = input.archive_key;
+    const limitCap = archiveKey ? ARCHIVE_LIMIT_CAP : MANIFEST_LIMIT_CAP;
+    const { applied: limit, capNote } = applyListCap(ctx, 'limit', input.limit, limitCap);
     ctx.enrich({ truncated: false, shown: 0, cap: limit, totalCount: 0 });
 
     const ref = parseRecordRef(input.id);
@@ -242,37 +254,26 @@ export const listFiles = tool('zenodo_list_files', {
     }
     const service = getZenodoService();
 
-    let record: ZenodoRecord;
-    if (ref.kind === 'external_doi') {
-      const resolution = await service.resolveDoi(ref.doi, ref.strippedDoi, ctx);
-      if (resolution.status === 'not_on_zenodo') {
-        throw ctx.fail(
-          'record_not_found',
-          `DOI ${ref.strippedDoi ?? ref.doi} is not registered to a Zenodo record.`,
-        );
-      }
-      record = resolution.record;
-    } else {
-      const lookup = await service.getRecord(ref.recid, ctx);
-      if (lookup.status === 'deleted') {
-        throw ctx.fail(
-          'record_deleted',
-          `Record ${ref.recid} was deleted from Zenodo; only its tombstone remains.`,
-        );
-      }
-      if (lookup.status !== 'found') {
-        throw ctx.fail(
-          'record_not_found',
-          lookup.status === 'restricted'
-            ? `Record ${ref.recid} exists but its metadata is restricted and cannot be read anonymously.`
-            : `No Zenodo record has id ${ref.recid}.`,
-        );
-      }
-      record = lookup.record;
+    const lookup = await service.resolveRecord(ref, ctx);
+    if (lookup.status === 'not_on_zenodo') {
+      throw ctx.fail('record_not_found', `DOI ${lookup.doi} is not registered to a Zenodo record.`);
     }
-
+    if (lookup.status === 'deleted') {
+      throw ctx.fail(
+        'record_deleted',
+        `Record ${lookup.recid} was deleted from Zenodo; only its tombstone remains.`,
+      );
+    }
+    if (lookup.status !== 'found') {
+      throw ctx.fail(
+        'record_not_found',
+        lookup.status === 'restricted'
+          ? `Record ${lookup.recid} exists but its metadata is restricted and cannot be read anonymously.`
+          : recordNotFoundMessage(lookup.recid, lookup.latestOf),
+      );
+    }
+    const { record } = lookup;
     const { access, files } = record;
-    const archiveKey = input.archive_key;
     const common = {
       recid: record.recid,
       kind: archiveKey ? ('archive' as const) : ('manifest' as const),
@@ -289,7 +290,7 @@ export const listFiles = tool('zenodo_list_files', {
     if (files.enabled && access.files === 'restricted') {
       const until = access.embargo_until ? ` until ${access.embargo_until}` : '';
       ctx.enrich.notice(
-        `Files are ${access.status}${until}; only metadata is available. zenodo_get_record shows the access details.`,
+        `Files are ${access.status}${until}; only metadata is available. zenodo_get_record shows the access details.${capNote ? ` ${capNote}.` : ''}`,
       );
       return {
         ...common,
@@ -324,8 +325,9 @@ export const listFiles = tool('zenodo_list_files', {
           `Showing ${page.slice.length} of ${page.matched.toLocaleString('en-US')}${capNote ? ` (${capNote})` : ''}; call again with offset ${page.nextOffset}.`,
         );
         ctx.enrich.truncated({ shown: page.slice.length, cap: limit, guidance: notice.join(' ') });
-      } else if (notice.length) {
-        ctx.enrich.notice(notice.join(' '));
+      } else {
+        if (capNote) notice.push(`${capNote}.`);
+        if (notice.length) ctx.enrich.notice(notice.join(' '));
       }
       return {
         matched: page.matched,
@@ -379,7 +381,7 @@ export const listFiles = tool('zenodo_list_files', {
     const { listing } = container;
     if (listing.upstream_truncated) {
       notice.push(
-        'Zenodo lists at most 1,000 entries of an archive, so some members are missing from this listing; download the archive from archive.download_url for the complete list.',
+        `Zenodo lists at most ${ARCHIVE_LIMIT_CAP.toLocaleString('en-US')} entries of an archive, so some members are missing from this listing; download the archive from archive.download_url for the complete list.`,
       );
     }
     const matching = needle

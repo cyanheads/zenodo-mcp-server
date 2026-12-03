@@ -97,16 +97,17 @@ const normalize = (s: string) =>
   s
     .toLowerCase()
     .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ');
+    .replace(/\p{M}/gu, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ');
 
 /**
  * Filters the table by strict token match over id and label: every query token
  * must appear. An empty query returns the whole table.
  */
 export function filterResourceTypes(query: string | undefined): ResourceType[] {
-  const tokens = query ? normalize(query).split(/\s+/).filter(Boolean) : [];
-  if (tokens.length === 0) return [...RESOURCE_TYPES];
+  if (!query?.trim()) return [...RESOURCE_TYPES];
+  const tokens = normalize(query).split(' ').filter(Boolean);
+  if (tokens.length === 0) return [];
   return RESOURCE_TYPES.filter((t) => {
     const hay = normalize(`${t.id} ${t.label}`);
     return tokens.every((tok) => hay.includes(tok));

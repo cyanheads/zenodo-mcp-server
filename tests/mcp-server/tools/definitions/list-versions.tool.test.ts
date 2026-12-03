@@ -58,6 +58,7 @@ afterEach(() => {
   disposeZenodoService();
   fm.restore();
   vi.useRealTimers();
+  expect(fm.calls.filter(({ route }) => !route)).toEqual([]);
 });
 
 const paths = () => fm.calls.map((c) => new URL(c.request.url).pathname);
@@ -153,7 +154,6 @@ describe('zenodo_list_versions — series listed', () => {
 
   it.each([
     ['22705923', 'record_id'],
-    ['10.5281/zenodo.22705923', 'zenodo_doi'],
     ['https://zenodo.org/records/22705923', 'url'],
   ])('lists the series of version id %s in one call (input kind %s)', async (id, inputKind) => {
     serveVersions('22705923', pageOne);
@@ -205,7 +205,7 @@ describe('zenodo_list_versions — series listed', () => {
     serveVersions('591564', { status: 404 }, 404);
     serveRecord('591564', recordFixture);
     serveVersions('22705923', pageOne);
-    const { result } = await call({ id: '10.5281/zenodo.591564', size: 3 });
+    const { result } = await call({ id: '591564', size: 3 });
     expect(paths()).toEqual([
       '/api/records/591564/versions',
       '/api/records/591564',
@@ -213,7 +213,7 @@ describe('zenodo_list_versions — series listed', () => {
     ]);
     expect(result).toMatchObject({
       found: true,
-      input_kind: 'zenodo_doi',
+      input_kind: 'record_id',
       concept_recid: '591564',
       total_versions: 47,
       latest_recid: '22705923',
@@ -625,7 +625,7 @@ describe('zenodo_list_versions — runToolContract (production output + enrichme
     expect((result.content[0] as { text: string }).text).toContain(recovery('upstream_timeout'));
   });
 
-  it.each([10_001, 0])('rejects size %i at the schema', async (size) => {
+  it.each([Number.MAX_SAFE_INTEGER + 1, 0, 1.5])('rejects size %i at the schema', async (size) => {
     const result = await runToolContract(listVersions, { id: '22705923', size });
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toMatchObject({
@@ -676,15 +676,27 @@ describe('zenodo_list_versions — the 25-per-call size cap', () => {
     const { result, enrichment } = await call({ id: '22705918', size: 26 });
     expect(queryOf(fm.calls[0]?.request as Request)).toContainEqual(['size', '25']);
     expect(result).toMatchObject({ found: false, miss_kind: 'deleted', size: 25 });
-    expect(enrichment).toEqual({ truncated: false, shown: 0, cap: 25, totalCount: 0 });
+    expect(enrichment).toEqual({
+      truncated: false,
+      shown: 0,
+      cap: 25,
+      totalCount: 0,
+      notice: 'size 26 is capped at 25 per call.',
+    });
   });
 
-  it('names no cap when the whole series fit', async () => {
+  it('names an applied cap even when the whole series fits', async () => {
     serveVersions('22705923', () => hitsBody(pageOne().hits.hits, 3));
     const { result, enrichment } = await call({ id: '22705923', size: 100 });
     expect(queryOf(fm.calls[0]?.request as Request)).toContainEqual(['size', '25']);
     expect(result).toMatchObject({ size: 25, has_more: false, total_versions: 3 });
-    expect(enrichment).toEqual({ truncated: false, shown: 3, cap: 25, totalCount: 3 });
+    expect(enrichment).toEqual({
+      truncated: false,
+      shown: 3,
+      cap: 25,
+      totalCount: 3,
+      notice: 'size 100 is capped at 25 per call.',
+    });
   });
 
   it('prints the series total with thousands separators, page numbers as call arguments', async () => {
@@ -707,10 +719,13 @@ describe('zenodo_list_versions — the 25-per-call size cap', () => {
   it('reports a page past the end at the capped size', async () => {
     serveVersions('22705923', hitsBody([], 47));
     serveLatest('22705923', 'https://zenodo.org/api/records/22705923');
-    const { result, enrichment } = await call({ id: '22705923', page: 3, size: 10_000 });
+    const { result, enrichment } = await call({ id: '22705923', page: 3, size: 10_001 });
     expect(queryOf(fm.calls[0]?.request as Request)).toContainEqual(['size', '25']);
     expect(result).toMatchObject({ page: 3, size: 25, has_more: false, versions: [] });
-    expect(enrichment).toMatchObject({ cap: 25, notice: 'Page 3 is past the last page (2).' });
+    expect(enrichment).toMatchObject({
+      cap: 25,
+      notice: 'Page 3 is past the last page (2). size 10001 is capped at 25 per call.',
+    });
   });
 
   it('rejects a page past the window at the capped size, naming the cap', async () => {

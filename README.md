@@ -13,7 +13,7 @@
 
 <div align="center">
 
-[![Install in Claude Desktop](https://img.shields.io/badge/Install_in-Claude_Desktop-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://github.com/cyanheads/zenodo-mcp-server/releases/latest/download/zenodo-mcp-server.mcpb) [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=zenodo-mcp-server&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBjeWFuaGVhZHMvemVub2RvLW1jcC1zZXJ2ZXIiXX0=) [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=for-the-badge&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode:mcp/install?%7B%22name%22%3A%22zenodo-mcp-server%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40cyanheads%2Fzenodo-mcp-server%22%5D%7D)
+[![Install in Claude Desktop](https://img.shields.io/badge/Install_in-Claude_Desktop-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://github.com/cyanheads/zenodo-mcp-server/releases/latest/download/zenodo-mcp-server.mcpb) [![Install in Codex](https://img.shields.io/badge/Install_in-Codex-000000?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU%2BT3BlbkFJPC90aXRsZT48cGF0aCBmaWxsPSJ3aGl0ZSIgZD0iTTIyLjI4MTkgOS44MjExYTUuOTg0NyA1Ljk4NDcgMCAwIDAtLjUxNTctNC45MTA4IDYuMDQ2MiA2LjA0NjIgMCAwIDAtNi41MDk4LTIuOUE2LjA2NTEgNi4wNjUxIDAgMCAwIDQuOTgwNyA0LjE4MThhNS45ODQ3IDUuOTg0NyAwIDAgMC0zLjk5NzcgMi45IDYuMDQ2MiA2LjA0NjIgMCAwIDAgLjc0MjcgNy4wOTY2IDUuOTggNS45OCAwIDAgMCAuNTExIDQuOTEwNyA2LjA1MSA2LjA1MSAwIDAgMCA2LjUxNDYgMi45MDAxQTUuOTg0NyA1Ljk4NDcgMCAwIDAgMTMuMjU5OSAyNGE2LjA1NTcgNi4wNTU3IDAgMCAwIDUuNzcxOC00LjIwNTggNS45ODk0IDUuOTg5NCAwIDAgMCAzLjk5NzctMi45MDAxIDYuMDU1NyA2LjA1NTcgMCAwIDAtLjc0NzUtNy4wNzI5em0tOS4wMjIgMTIuNjA4MWE0LjQ3NTUgNC40NzU1IDAgMCAxLTIuODc2NC0xLjA0MDhsLjE0MTktLjA4MDQgNC43NzgzLTIuNzU4MmEuNzk0OC43OTQ4IDAgMCAwIC4zOTI3LS42ODEzdi02LjczNjlsMi4wMiAxLjE2ODZhLjA3MS4wNzEgMCAwIDEgLjAzOC4wNTJ2NS41ODI2YTQuNTA0IDQuNTA0IDAgMCAxLTQuNDk0NSA0LjQ5NDR6bS05LjY2MDctNC4xMjU0YTQuNDcwOCA0LjQ3MDggMCAwIDEtLjUzNDYtMy4wMTM3bC4xNDIuMDg1MiA0Ljc4MyAyLjc1ODJhLjc3MTIuNzcxMiAwIDAgMCAuNzgwNiAwbDUuODQyOC0zLjM2ODV2Mi4zMzI0YS4wODA0LjA4MDQgMCAwIDEtLjAzMzIuMDYxNUw5Ljc0IDE5Ljk1MDJhNC40OTkyIDQuNDk5MiAwIDAgMS02LjE0MDgtMS42NDY0ek0yLjM0MDggNy44OTU2YTQuNDg1IDQuNDg1IDAgMCAxIDIuMzY1NS0xLjk3MjhWMTEuNmEuNzY2NC43NjY0IDAgMCAwIC4zODc5LjY3NjVsNS44MTQ0IDMuMzU0My0yLjAyMDEgMS4xNjg1YS4wNzU3LjA3NTcgMCAwIDEtLjA3MSAwbC00LjgzMDMtMi43ODY1QTQuNTA0IDQuNTA0IDAgMCAxIDIuMzQwOCA3Ljg3MnptMTYuNTk2MyAzLjg1NThMMTMuMTAzOCA4LjM2NCAxNS4xMTkyIDcuMmEuMDc1Ny4wNzU3IDAgMCAxIC4wNzEgMGw0LjgzMDMgMi43OTEzYTQuNDk0NCA0LjQ5NDQgMCAwIDEtLjY3NjUgOC4xMDQydi01LjY3NzJhLjc5Ljc5IDAgMCAwLS40MDctLjY2N3ptMi4wMTA3LTMuMDIzMWwtLjE0Mi0uMDg1Mi00Ljc3MzUtMi43ODE4YS43NzU5Ljc3NTkgMCAwIDAtLjc4NTQgMEw5LjQwOSA5LjIyOTdWNi44OTc0YS4wNjYyLjA2NjIgMCAwIDEgLjAyODQtLjA2MTVsNC44MzAzLTIuNzg2NmE0LjQ5OTIgNC40OTkyIDAgMCAxIDYuNjgwMiA0LjY2ek04LjMwNjUgMTIuODYzbC0yLjAyLTEuMTYzOGEuMDgwNC4wODA0IDAgMCAxLS4wMzgtLjA1NjdWNi4wNzQyYTQuNDk5MiA0LjQ5OTIgMCAwIDEgNy4zNzU3LTMuNDUzN2wtLjE0Mi4wODA1TDguNzA0IDUuNDU5YS43OTQ4Ljc5NDggMCAwIDAtLjM5MjcuNjgxM3ptMS4wOTc2LTIuMzY1NGwyLjYwMi0xLjQ5OTggMi42MDY5IDEuNDk5OHYyLjk5OTRsLTIuNTk3NCAxLjQ5OTctMi42MDY3LTEuNDk5N1oiLz48L3N2Zz4%3D)](https://developers.openai.com/codex/mcp) [![Install in GitHub Copilot](https://img.shields.io/badge/Install_in-GitHub_Copilot-000000?style=for-the-badge&logo=githubcopilot&logoColor=white)](https://vscode.dev/redirect?url=vscode:mcp/install?%7B%22name%22%3A%22zenodo-mcp-server%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40cyanheads%2Fzenodo-mcp-server%22%5D%7D)
 
 [![Framework](https://img.shields.io/badge/Built%20on-@cyanheads/mcp--ts--core-67E8F9?style=flat-square)](https://www.npmjs.com/package/@cyanheads/mcp-ts-core)
 
@@ -29,7 +29,7 @@
 
 ## Overview
 
-Datasets, software releases, and publications from Zenodo, CERN's open research repository. Search deposits with filters for funder, grant, community, license, and file type; resolve any Zenodo DOI, concept DOI, or URL to its record; walk a deposit's versions; and list, open, and preview its files, including members of `.zip` archives.
+Datasets, software releases, and publications from Zenodo, CERN's open research repository. Search deposits by funder, grant, community, license, and file type. Resolve record IDs, registered DOIs, and Zenodo links, walk a deposit's versions, and inspect files, including members of `.zip` archives when Zenodo lists them.
 
 ### Tools
 
@@ -49,14 +49,16 @@ The published [zenodo-guide](./skills/zenodo-guide/SKILL.md) covers selecting a 
 ### `zenodo_search_records` <sub>tool</sub>
 
 - Keyword `query` (terms OR-ed unless joined with `AND`, quoted phrases, field syntax such as `metadata.title:"…"`) plus `resource_type`, `community`, `funder`, `award`, `creator_orcid`, `file_type`, `license`, `access_status`, `related_identifier`, publication dates (`published_from` / `published_to`), and deposit dates (`deposited_from` / `deposited_to`)
-- Up to 25 hits per page; only the first 10,000 matches are reachable (`result_window_exceeded` past that); latest versions only unless `all_versions` is true
+- Defaults to 10 hits per page, up to 25. Only the first 10,000 matches are reachable (`result_window_exceeded` past that). Searches latest versions unless `all_versions` is true.
 - `sort`: `bestmatch`, `newest`, `oldest`, `mostviewed`, `mostdownloaded`, `updated-desc`, `updated-asc` (default `bestmatch` with a query, `newest` without)
 - `newest` and `oldest` order by the record creation timestamp. A deposit date range includes the entire final UTC day. The depositor sets the publication date independently.
 - Each hit carries `created` and `updated` when available, record and concept ids and DOIs, type, version, creators, license ids, access, file totals, and unique views and downloads; `facets` count resource types, access statuses, file types, subjects, and years over the full match set
 - To find deposits linked to a paper, pass its DOI as `related_identifier` with `all_versions: true`. A successful query containing a mid-word regex, such as two bare DOIs separated by a space, includes a notice showing how Zenodo read it.
-- A bare DOI or record URL as `query` fails as `query_is_identifier`; a `community` or `funder` Zenodo doesn't know fails as `unknown_community` / `unknown_funder`
+- `community` accepts a slug, UUID, Zenodo community URL, or exact display title. A title must match uniquely, ignoring case and surrounding whitespace. The notice gives the selected slug. If uniqueness cannot be confirmed, `unknown_community` gives up to five suggestions when available. An unresolved `funder` fails as `unknown_funder`.
+- A bare DOI or record URL as `query` fails as `query_is_identifier`.
 - Invalid search syntax fails as `query_syntax`, naming the offending token:
   - With a filter other than `community` or `all_versions` set, any invalid syntax fails (`climate AND AND model`, `metadata.title:` with no value, `'single quotes'`, an unclosed `[a TO b]`), because Zenodo would search it as plain text and drop the filters. Without such a filter it runs as plain text and the `notice` says so
+  - With a composed filter, a supplied query made entirely of operators (`AND AND`) also fails. Omit the query to browse by filter alone.
   - Constructs Zenodo cannot run fail with or without a filter, unless the query already runs as plain text: an unclosed `/` (escape a literal one as `\/`), a trailing `!` (`climate\!`), a range bound ending in a backslash (double-quote a bound holding a space, `]`, or `}`: `[a TO "b]"]`), and a boost, fuzziness, or proximity value Zenodo cannot convert (`climate^1.2.3`, `"x y"~0.5`; write `^2`, `~0.5`, `"x y"~2`)
   - An unclosed `"` inside a word (`12" vinyl`; escape it as `12\"`) fails without a filter; with one, the phrase is closed at the end of the query and the closed query is checked instead
 
@@ -65,7 +67,9 @@ The published [zenodo-guide](./skills/zenodo-guide/SKILL.md) covers selecting a 
 ### `zenodo_get_record` <sub>tool</sub>
 
 - `id` takes a record id, a Zenodo DOI, a concept DOI or concept record id (resolves to the latest version), another DOI registered to a Zenodo record, or a zenodo.org / doi.org URL; `input_kind` and `resolved_from` report how it resolved
+- An explicit Zenodo DOI must match the record's registered version or concept DOI. Zenodo's `/records/N/latest` and `/api/records/N/versions/latest` links select the latest version. An ordinary version URL selects that exact release.
 - Returns the description as plain text (up to 4,000 characters), creators and contributors with ORCIDs and ROR affiliations, rights, access and embargo, funding, related identifiers, typed dates, study locations with GeoJSON geometry, deposit timestamps, communities, version position with `latest_recid`, usage counts, and the first 25 files
+- `rights` includes supplied URLs and terms. A standalone `copyright` is separate. The deposited bibliography appears in `references` in source order, with up to 50 entries inline and its total in `reference_count`. Each entry preserves its text and any supplied identifier or scheme.
 - Every capped field reports its total, and each cut except the file list (paged with `zenodo_list_files`) is listed in `continuations` with a `cursor` and the record `id` it is bound to; pass both back to get that field's next `window` (8,000 characters of text, or the next page of entries)
 - `citation_style`: `bibtex`, `csl-json`, `apa`, `chicago-author-date`, `harvard-cite-them-right`, `ieee`, `modern-language-association`, or `nature`
 - A miss returns `found: false` with `miss_kind` (`not_found`, `deleted`, `restricted`, `not_on_zenodo`) and `guidance`; a deleted record adds its removal `tombstone`
@@ -75,7 +79,7 @@ The published [zenodo-guide](./skills/zenodo-guide/SKILL.md) covers selecting a 
 ### `zenodo_list_versions` <sub>tool</sub>
 
 - Takes the same `id` forms as `zenodo_get_record`; a concept DOI and any version's DOI list the same series
-- Newest first, up to 25 per page; reports `total_versions`, `latest_recid`, and the concept record id and DOI
+- Newest first, 25 per page by default and at most. Reports `total_versions`, `latest_recid`, and the concept record id and DOI.
 - Each version carries its record id, DOI, version label, publication date, available `created` and `updated` timestamps, `index`, `is_latest`, file totals, and unique views and downloads
 - Misses return `found: false` with the same `miss_kind`, `guidance`, and `tombstone` as `zenodo_get_record`
 
@@ -83,7 +87,7 @@ The published [zenodo-guide](./skills/zenodo-guide/SKILL.md) covers selecting a 
 
 ### `zenodo_list_files` <sub>tool</sub>
 
-- Manifest entries carry key, size, MIME type, MD5, download URL, `previewable`, and `listable` (a `.zip`); up to 200 per page via `offset` / `limit`
+- Manifest entries carry key, size, MIME type, MD5, download URL, `previewable`, and `listable` (a `.zip`). Use `offset` and `limit` to page. Defaults to 50, capped at 4,000 manifest entries or 1,000 ZIP members per call.
 - When Zenodo refuses to list a public ZIP with HTTP 403, both archive tools return `archive_unavailable` with the download URL.
 - `archive_key` lists the members of one `.zip`; Zenodo lists at most 1,000 files and directories per archive, flagged by `upstream_truncated`
 - `key_contains` filters keys or member paths case-insensitively before paging
@@ -98,7 +102,7 @@ The published [zenodo-guide](./skills/zenodo-guide/SKILL.md) covers selecting a 
 - `status` is `text`, `not_text`, `restricted`, or `empty`; excerpts end on a line or character boundary
 - Recognized research text extensions include Fortran, Newick, FASTA, and GFF3 even when Zenodo labels the file `application/octet-stream`. A NUL byte in the read window yields `not_text`.
 - Extensionless files typed `application/octet-stream` (LICENSE, Makefile) are returned only when their content is UTF-8 text
-- Every result carries the deposit's `rights` and the `download_url`
+- Every result carries the deposit's `rights` (including supplied URLs and terms) and `download_url`. A standalone `copyright` appears when supplied, including on metadata-only previews.
 
 ---
 
@@ -107,7 +111,8 @@ The published [zenodo-guide](./skills/zenodo-guide/SKILL.md) covers selecting a 
 - `vocabulary`: `communities`, `funders`, `awards`, `licenses`, or `resource_types`; `query` by name, acronym, or keyword, or omit it to browse
 - Each entry's `filter_param` and `filter_value` name the `zenodo_search_records` filter and the id to pass it
 - `funder` scopes awards to one funder, as a ROR id, ROR URL, or Crossref Funder DOI
-- Up to 25 entries per page; only the first 10,000 entries of a list are reachable, reported as `reachable` beside `total`
+- Defaults to 10 entries per page, capped at 2,000 for remote vocabularies or 43 for local resource types. Only the first 10,000 remote entries are reachable, reported as `reachable` beside `total`.
+- For `resource_types`, every Unicode letter or number token must occur in the type ID or label after case and accent folding. A nonblank query with no tokens returns no hits. Omit it or pass whitespace to browse all types.
 
 ## Features
 
@@ -161,6 +166,7 @@ The hosted instance shares Zenodo's anonymous rate limit across callers. An opti
 | Variable | Description | Default |
 |:---|:---|:---|
 | `ZENODO_ACCESS_TOKEN` | Zenodo personal access token, created with no scopes. Raises Zenodo's rate limit; tool behavior and page sizes are unchanged. | none |
+| `ZENODO_CLAMP_LIMITS` | Serve positive safe-integer list `size` and `limit` requests at the applicable cap, with a notice when reduced. Set to `false` to advertise the maxima and reject requests above them. Text preview byte limits are independent. | `true` |
 | `MCP_TRANSPORT_TYPE` | Transport: `stdio` or `http`. | `stdio` |
 | `MCP_HTTP_PORT` | HTTP server port. | `3010` |
 | `MCP_SESSION_MODE` | HTTP session mode: `stateless`, `stateful`, or `auto`. | `stateless` |
@@ -169,8 +175,15 @@ The hosted instance shares Zenodo's anonymous rate limit across callers. An opti
 | `LOGS_DIR` | Directory for log files (Node.js only). | `<app-root>/logs` |
 | `STORAGE_PROVIDER_TYPE` | Storage backend: `in-memory`, `filesystem`, `supabase`, `cloudflare-kv/r2/d1`. | `in-memory` |
 | `OTEL_ENABLED` | Enable [OpenTelemetry](https://github.com/cyanheads/mcp-ts-core/tree/main/docs/telemetry). | `false` |
+| `MCP_USAGE_REPORTING` | **Off unless set to `true`.** Opt in to a daily summary of tool-call counts, failure types, and latency, sent to the server's author. Never includes argument values, results, or error messages. Respects `DO_NOT_TRACK`. See [Usage reports](#usage-reports). | unset (off) |
 
 See [`.env.example`](./.env.example) for the full list of optional overrides.
+
+### Usage reports
+
+Usage reports (telemetry) are **off by default**. Nothing is sent unless you set `MCP_USAGE_REPORTING=true`, and `DO_NOT_TRACK` is respected: any value other than `0`, `false`, `no`, or `off` keeps reports off.
+
+When on, the server sends a summary to `https://telemetry.cyanheads.com/v1/reports` once a day and at shutdown: tool-call counts, failure types, latency, the server and runtime versions, OS, and CPU architecture. It identifies the install only by a keyed hash of a random ID and never includes argument values, results, error messages, environment values, or hostnames. Set `MCP_USAGE_REPORTING_ENDPOINT` to use your own receiver. [Full report format](https://github.com/cyanheads/mcp-ts-core/blob/main/framework-skills/api-telemetry/SKILL.md#usage-reports).
 
 ### Rate limits
 

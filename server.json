@@ -34,6 +34,13 @@
           "format": "string",
           "isRequired": false,
           "isSecret": true
+        },
+        {
+          "name": "ZENODO_CLAMP_LIMITS",
+          "description": "Serve list size and limit values at the per-call cap. Set false to reject over-cap values.",
+          "format": "boolean",
+          "isRequired": false,
+          "default": "true"
         }
       ],
       "transport": {
@@ -94,6 +101,13 @@
           "format": "string",
           "isRequired": false,
           "isSecret": true
+        },
+        {
+          "name": "ZENODO_CLAMP_LIMITS",
+          "description": "Serve list size and limit values at the per-call cap. Set false to reject over-cap values.",
+          "format": "boolean",
+          "isRequired": false,
+          "default": "true"
         }
       ],
       "transport": {
