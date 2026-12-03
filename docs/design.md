@@ -565,8 +565,10 @@ Reference tool. It is the routing target for every unknown-value and zero-hit pa
 | `vocabulary` | enum `communities \| funders \| awards \| licenses \| resource_types` (required) | Case and separators fold, and the singulars plus `grant`/`grants` (→ `awards`) are accepted ([Enum inputs](#blank-optional-inputs)): `Funders`, `license`, `resource types`, `resource-types` |
 | `query` | optional string ≤200 | Name, acronym, or keyword. Blank or omitted browses. For `resource_types`, every Unicode letter or number token matches part of the ID or label after case and accent folding. A supplied nonblank query with no tokens yields no matches. |
 | `funder` | optional string | awards only. ROR id, ROR URL, or Crossref Funder DOI (resolved as in search) |
-| `page` | int ≥1, default 1 | `(page − 1) × size ≥ 10000` → `result_window_exceeded` before any upstream call, naming the last page. The remote vocabularies page through the first 10,000 entries as search does and serve the straddling page short (communities, 45,427 entries on 2026-10-17, at size 7: page 1429 → 4 entries) |
+| `page` | int ≥1, default 1 | For every vocabulary, `(page − 1) × applied size ≥ 10000` returns `result_window_exceeded` before any upstream call and names the last reachable page. Remote vocabularies serve a page straddling entry 10,000 short (communities, 45,427 entries on 2026-10-17, at size 7: page 1429 → 4 entries). |
 | `size` | positive safe integer, default 10 | Default clamp or strict maximum of 2,000 for remote vocabularies and catalog length (43) for `resource_types`. |
+
+In v0.3.0, callers that requested more than 25 entries in v0.2.1 can pass `size: 25` to continue at the same page boundaries or start from page 1 with the wider size.
 
 **Output:** `vocabulary`, `query?`, `total`, `reachable` (`min(total, 10000)`), `page`, `size` (the applied size), `has_more` (`page × size < reachable`), `next_page?` (present when `has_more`, matching `zenodo_search_records` and `zenodo_list_versions`), `entries[]`, where each entry is one flat object with presence-based optional details (each present only for its vocabulary, and only when Zenodo supplies it):
 

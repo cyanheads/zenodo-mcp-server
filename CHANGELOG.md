@@ -2,7 +2,7 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
-## [0.2.2](changelog/0.2.x/0.2.2.md) — 2026-12-03
+## [0.3.0](changelog/0.3.x/0.3.0.md) — 2026-12-03 · ⚠️ Breaking
 
 Verify Zenodo record identifiers and retrieve deposited references.
 
