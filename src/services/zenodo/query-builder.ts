@@ -7,7 +7,7 @@
  * @module services/zenodo/query-builder
  */
 
-import type { AwardRef } from './identifiers.js';
+import type { AwardRef, CustomAwardKey } from './identifiers.js';
 import { getResourceType } from './resource-types.js';
 
 /** Sort options Zenodo's record search accepts. */
@@ -515,14 +515,25 @@ function resourceTypeClause(id: string): string {
  * facets alike, with the same totals. The query is balanced ({@link balanceQuery})
  * before it is grouped with them, so it cannot drop or widen a filter clause.
  */
-export function buildSearch(filters: SearchFilters): BuiltSearch {
+export function buildSearch(
+  filters: SearchFilters,
+  custom?: CustomAwardKey | { recordIds: string[] },
+): BuiltSearch {
   const clauses: string[] = [];
   if (filters.funderRor)
     clauses.push(`metadata.funding.funder.id:${quoteValue(filters.funderRor)}`);
   if (filters.award) {
-    clauses.push(
-      `metadata.funding.award.${filters.award.field}:${quoteValue(filters.award.value)}`,
-    );
+    const exact = `metadata.funding.award.${filters.award.field}:${quoteValue(filters.award.value)}`;
+    if (custom && 'funder' in custom) {
+      // The index combines all funding entries. This only selects candidates.
+      clauses.push(
+        `metadata.funding.funder.id:${quoteValue(custom.funder)}`,
+        `metadata.funding.award.number:${quoteValue(custom.number)}`,
+        `NOT ${exact}`,
+      );
+    } else if (custom?.recordIds.length) {
+      clauses.push(anyOf([exact, `id:${anyOf(custom.recordIds.map(quoteValue))}`]));
+    } else clauses.push(exact);
   }
   if (filters.creatorOrcid) {
     clauses.push(

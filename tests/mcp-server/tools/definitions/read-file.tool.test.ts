@@ -22,6 +22,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFile } from '@/mcp-server/tools/definitions/read-file.tool.js';
 import type { RawRecord } from '@/services/zenodo/types.js';
 import { disposeZenodoService, initZenodoService } from '@/services/zenodo/zenodo-service.js';
+import { quotedText } from '../../../helpers/quoted-text.js';
 import {
   bytesResponse,
   contractFailure,
@@ -177,6 +178,9 @@ it('includes deposit rights and standalone copyright on a metadata-only preview'
   expect(text).toContain('https://example.org/terms');
   expect(text).toContain('> First line\n> Second line');
   expect(text).toContain('All rights reserved');
+  expect(quotedText(text).slice(0, 2)).toEqual(['First line\nSecond line', 'All rights reserved']);
+  expect(text).toContain('**Download:**');
+  expect(text).toContain('**Files access:** public');
 });
 const contentCalls = () =>
   fm.calls.filter((c) => /\/(content|container\/.+)$/.test(new URL(c.request.url).pathname));

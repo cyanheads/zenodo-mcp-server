@@ -17,8 +17,8 @@ import {
   PAGE_SIZE_CAP,
   windowRejection,
 } from '../paging.js';
-import { notOnZenodoMiss, recordMiss, TombstoneSchema } from '../record-miss.js';
-import { inline, quoteBlock } from '../render.js';
+import { notOnZenodoMiss, recordMiss, renderTombstone, TombstoneSchema } from '../record-miss.js';
+import { inline } from '../render.js';
 
 export const listVersions = tool('zenodo_list_versions', {
   title: 'List Zenodo record versions',
@@ -291,15 +291,7 @@ export const listVersions = tool('zenodo_list_versions', {
     const lines: string[] = [`**Found:** ${result.found} | **Input kind:** ${result.input_kind}`];
     if (result.miss_kind) lines.push(`**Miss kind:** ${result.miss_kind}`);
     if (result.guidance) lines.push(`**Guidance:** ${inline(result.guidance)}`);
-    const t = result.tombstone;
-    if (t) {
-      lines.push(
-        `**Tombstone:** removed ${inline(t.removal_date ?? 'on an unrecorded date')}; reason: ${t.removal_reason ? inline(t.removal_reason) : 'not given'}`,
-      );
-      if (t.note) lines.push(quoteBlock(t.note, 'Removal note (untrusted):'));
-      if (t.citation_text)
-        lines.push(quoteBlock(t.citation_text, 'Tombstone citation (untrusted):'));
-    }
+    if (result.tombstone) lines.push(renderTombstone(result.tombstone), '');
 
     const series = [
       result.concept_recid ? `**Concept record:** ${result.concept_recid}` : undefined,

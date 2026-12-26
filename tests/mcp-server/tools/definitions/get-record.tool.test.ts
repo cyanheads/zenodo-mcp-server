@@ -25,6 +25,7 @@ import { quoteBlock } from '@/mcp-server/tools/render.js';
 import { normalizeRecord } from '@/services/zenodo/normalize.js';
 import type { RawRecord } from '@/services/zenodo/types.js';
 import { disposeZenodoService, initZenodoService } from '@/services/zenodo/zenodo-service.js';
+import { quotedText } from '../../../helpers/quoted-text.js';
 import {
   contractFailure,
   fixture,
@@ -670,6 +671,28 @@ describe('zenodo_get_record — files', () => {
 });
 
 describe('zenodo_get_record — display caps', () => {
+  it('preserves multiline reference text, including a blank line and a literal URL', async () => {
+    const reference = 'First line\nSecond line\n\nhttps://example.org/paper';
+    serveRecord('9', { id: '9', metadata: { references: [{ reference }] } });
+    const reply = await runToolContract(getRecord, { id: '9' });
+    expect(reply.structuredContent).toMatchObject({ record: { references: [{ reference }] } });
+    expect(quotedText(contentText(reply))).toEqual([reference]);
+  });
+
+  it('keeps adjacent references without identifiers in distinct quotes', async () => {
+    const references = [
+      { reference: 'https://example.org/a' },
+      { reference: 'https://example.org/b' },
+    ];
+    serveRecord('9', { id: '9', metadata: { references } });
+    const reply = await runToolContract(getRecord, { id: '9' });
+    expect(reply.structuredContent).toMatchObject({ record: { references } });
+    expect(quotedText(contentText(reply))).toEqual([
+      'https://example.org/a',
+      'https://example.org/b',
+    ]);
+  });
+
   it('walks a bibliography in deposited order and carries multiline entries on both surfaces', async () => {
     const references = Array.from({ length: 101 }, (_, i) => ({
       reference: `Citation ${i}\nSecond line`,
@@ -682,6 +705,7 @@ describe('zenodo_get_record — display caps', () => {
       record: { reference_count: 101, references: references.slice(0, 50) },
     });
     expect(contentText(reply)).toContain('### References (101)');
+    expect(quotedText(contentText(reply))).toEqual(references.slice(0, 50).map((r) => r.reference));
     for (const offset of [50, 100]) {
       const cursor = structured(reply).continuations?.find((c) => c.field === 'references')?.cursor;
       expect(cursor).toBeTruthy();
@@ -691,6 +715,10 @@ describe('zenodo_get_record — display caps', () => {
       });
       expect(contentText(reply)).toContain(`Citation ${offset}\n> Second line`);
       expect(contentText(reply)).toContain(`10.1234/${offset}`);
+      expect(quotedText(contentText(reply))).toEqual(
+        references.slice(offset, offset + 50).map((r) => r.reference),
+      );
+      expect(contentText(reply)).toContain(`Identifier: 10.1234/${offset}\nScheme: doi`);
     }
     expect(reply.structuredContent).not.toHaveProperty('continuations');
   });
@@ -698,6 +726,7 @@ describe('zenodo_get_record — display caps', () => {
   it('includes copyright and complete rights terms, omitting an absent bibliography', async () => {
     serveRecord('9', {
       id: '9',
+      stats: { this_version: { unique_views: 64 } },
       metadata: {
         copyright: 'Copyright 2026',
         rights: [
@@ -719,6 +748,24 @@ describe('zenodo_get_record — display caps', () => {
     expect(textOf(result)).toContain('https://example.org/terms');
     expect(textOf(result)).toContain('> First line\n> Second line');
     expect(textOf(result)).toContain('Copyright 2026');
+    expect(quotedText(textOf(result))).toEqual(['First line\nSecond line', 'Copyright 2026']);
+    expect(textOf(result)).toContain('**Usage:** this version 64 views');
+  });
+
+  it('closes the last license terms before usage when no copyright follows', async () => {
+    serveRecord('9', {
+      id: '9',
+      stats: { this_version: { unique_views: 64 } },
+      metadata: {
+        rights: [
+          { title: { en: 'First' }, description: { en: 'Terms A' } },
+          { title: { en: 'Second' }, description: { en: 'Terms B' } },
+        ],
+      },
+    });
+    const reply = await runToolContract(getRecord, { id: '9' });
+    expect(quotedText(contentText(reply))).toEqual(['Terms A', 'Terms B']);
+    expect(contentText(reply)).toContain('**Usage:** this version 64 views');
   });
   it('caps the description at 4,000 characters and reports the full length', async () => {
     const raw = recordFixture();
@@ -1647,6 +1694,10 @@ describe('zenodo_get_record — misses', () => {
     const text = textOf(result);
     expect(text).toContain('Removal note (untrusted):\n> User was blocked');
     expect(text).toContain('Tombstone citation (untrusted):\n> Doe, J. (2026).');
+    expect(quotedText(text)).toEqual([
+      'User was blocked',
+      'Doe, J. (2026). A removed spam deposit. Zenodo. https://doi.org/10.5281/zenodo.22705918',
+    ]);
   });
 
   it('deleted with an empty note omits the note', async () => {

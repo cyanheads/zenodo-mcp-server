@@ -18,11 +18,14 @@ import { ZenodoService } from '@/services/zenodo/zenodo-service.js';
 import {
   fixture,
   fixtureText,
+  hangUntilAborted,
+  hitsBody,
   jsonResponse,
   onPath,
   queryOf,
   RDM,
   recordFixture,
+  respondAfter,
   textResponse,
 } from '../../helpers/zenodo-fixtures.js';
 
@@ -975,6 +978,45 @@ describe('searchVocabulary', () => {
 });
 
 describe('searchRecords', () => {
+  const nsf = {
+    award: { field: 'id', value: '021nxhr62::1450528' },
+    allVersions: false,
+    page: 1,
+    size: 10,
+    sort: 'newest',
+  } as const;
+
+  it('shares a discovery page across pages and sorts, isolating versions, filters and the 60 s TTL', async () => {
+    fm.route({ match: onPath('/records'), respond: () => jsonResponse(hitsBody([])) });
+    const discoveries = () =>
+      fm.calls.filter(({ request }) =>
+        new URL(request.url).searchParams.get('q')?.includes('AND NOT'),
+      );
+    await service.searchRecords(nsf, ctx());
+    await service.searchRecords({ ...nsf, page: 3, sort: 'oldest', size: 2 }, ctx());
+    expect(discoveries()).toHaveLength(1);
+    await service.searchRecords({ ...nsf, allVersions: true }, ctx());
+    await service.searchRecords({ ...nsf, license: 'mit' }, ctx());
+    await service.searchRecords({ ...nsf, communityId: 'community' }, ctx());
+    expect(discoveries()).toHaveLength(4);
+    vi.advanceTimersByTime(60_000);
+    await service.searchRecords(nsf, ctx());
+    expect(discoveries()).toHaveLength(5);
+  });
+
+  it('shares the search deadline with optional work and preserves the exact result', async () => {
+    fm.route({
+      match: onPath('/records'),
+      once: true,
+      respond: respondAfter(40_000, () => jsonResponse(hitsBody([{ id: '101' }]))),
+    });
+    fm.route({ match: onPath('/records'), respond: hangUntilAborted });
+    const result = service.searchRecords(nsf, ctx());
+    await vi.advanceTimersByTimeAsync(50_001);
+    expect(await result).toMatchObject({ total: 1, customCoverage: 'unavailable' });
+    expect(fm.calls).toHaveLength(2);
+  });
+
   const body = () => {
     const raw = fixture<{ aggregations: unknown; hits: { hits: RawRecord[]; total: number } }>(
       'search-doi-10.3897-ap.e134190.json',

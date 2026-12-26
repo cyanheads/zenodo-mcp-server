@@ -432,9 +432,18 @@ describe('zenodo_search_records — filters reaching the request', () => {
     ['101135562', 'metadata.funding.award.number:"101135562"'],
   ])('maps award %s without pre-validation', async (award, clause) => {
     serveSearch();
-    await call({ award });
-    expect(paths()).toEqual(['/api/records']);
-    expect(sentQ()).toBe(clause);
+    const { enrichment } = await call({ award });
+    const bare = award === '101135562';
+    expect(paths()).toEqual(bare ? ['/api/records'] : ['/api/records', '/api/records']);
+    expect(sentQs()).toEqual(
+      bare
+        ? [clause]
+        : [
+            clause,
+            'metadata.funding.funder.id:"00k4n6c32" AND metadata.funding.award.number:"101135562" AND NOT metadata.funding.award.id:"00k4n6c32::101135562"',
+          ],
+    );
+    expect(enrichment.effectiveQuery).toBe(clause);
   });
 
   it('lowercases the license and file types and strips a leading dot', async () => {
@@ -507,7 +516,7 @@ describe('zenodo_search_records — filters reaching the request', () => {
     expect(sentQ()).toBe(`metadata.publication_date:${range}`);
   });
 
-  it('composes every filter in one request with only allowlisted params', async () => {
+  it('keeps every filter and only allowlisted params on exact and custom searches', async () => {
     serveJson('/communities/symbaproject', fixture('community-symbaproject.json'));
     serveJson('/funders/00k4n6c32', {
       id: '00k4n6c32',
@@ -534,7 +543,9 @@ describe('zenodo_search_records — filters reaching the request', () => {
     });
     const q =
       '(circularity OR symbiosis) AND metadata.funding.funder.id:"00k4n6c32" AND metadata.funding.award.id:"00k4n6c32::101135562" AND metadata.creators.person_or_org.identifiers.identifier:"0000-0002-1825-0097" AND metadata.rights.id:"cc-by-4.0" AND metadata.resource_type.id:"publication-deliverable" AND files.types:"pdf" AND access.status:"open" AND metadata.publication_date:[2024-01-01 TO 2025-06-30]';
-    const params = sentParams();
+    const searches = searchCalls().map(({ request }) => queryOf(request));
+    expect(searches).toHaveLength(2);
+    const [params, candidates] = searches;
     expect(params).toEqual([
       ['q', q],
       ['communities', SYMBA_UUID],
@@ -543,7 +554,21 @@ describe('zenodo_search_records — filters reaching the request', () => {
       ['page', '2'],
       ['size', '5'],
     ]);
-    for (const [key] of params) expect(SEARCH_ALLOWLIST.has(key)).toBe(true);
+    expect(candidates).toEqual([
+      [
+        'q',
+        q.replace(
+          'metadata.funding.award.id:',
+          'metadata.funding.funder.id:"00k4n6c32" AND metadata.funding.award.number:"101135562" AND NOT metadata.funding.award.id:',
+        ),
+      ],
+      ['communities', SYMBA_UUID],
+      ['all_versions', 'true'],
+      ['sort', 'newest'],
+      ['page', '1'],
+      ['size', '25'],
+    ]);
+    for (const [key] of searches.flat()) expect(SEARCH_ALLOWLIST.has(key)).toBe(true);
     expect(enrichment.effectiveQuery).toBe(q);
   });
 
@@ -1571,6 +1596,227 @@ describe('zenodo_search_records — upstream failures', () => {
     const err = await failure({ query: 'climate' });
     expectReason(err, 'rate_limited', JsonRpcErrorCode.RateLimited);
     expect(err.data).toMatchObject({ retryAfter: 60 });
+  });
+});
+
+describe('zenodo_search_records — award identity', () => {
+  const award = '021nxhr62::1450528';
+  const exact = 'metadata.funding.award.id:"021nxhr62::1450528"';
+  const candidates =
+    'metadata.funding.funder.id:"021nxhr62" AND metadata.funding.award.number:"1450528" AND NOT metadata.funding.award.id:"021nxhr62::1450528"';
+  const funder = { id: '021nxhr62' };
+  const oce = { funder, award: { number: 'OCE-1450528' } };
+  const custom = { id: '16951138', metadata: { funding: [oce] } };
+
+  it('groups verified custom awards with the exact ID before filtering and paging', async () => {
+    const other = { funder: { id: '03rjhjc18' }, award: { number: 'NE/Y002415/1' } };
+    const pages = [
+      hitsBody([{ id: '1' }]),
+      hitsBody([
+        {
+          id: '18364583',
+          metadata: { funding: [other, { funder, award: { number: 'OCE, 1450528' } }] },
+        },
+        custom,
+        {
+          id: '2',
+          metadata: { funding: [{ funder }, { ...other, award: { number: '1450528' } }] },
+        },
+        {
+          id: '3',
+          metadata: { funding: [{ funder, award: { id: 'different', number: '1450528' } }] },
+        },
+        { id: '4', metadata: { funding: [{ funder, award: { number: 'OTHER-1450528' } }] } },
+        { id: '5', metadata: { funding: [{ funder, award: { number: 'OCE-1450528-01' } }] } },
+      ]),
+      hitsBody([custom], 3, { access_status: { buckets: [{ key: 'open', doc_count: 3 }] } }),
+    ];
+    serveSearch(() => pages.shift());
+    const wire = await runToolContract(searchRecords, {
+      award,
+      query: 'ocean OR marine',
+      license: 'mit',
+      all_versions: true,
+      page: 2,
+      size: 1,
+    });
+    const scoped = (clause: string) =>
+      `(ocean OR marine) AND ${clause} AND metadata.rights.id:"mit"`;
+    const final = scoped(`(${exact} OR id:("18364583" OR "16951138"))`);
+    expect(sentQs()).toEqual([scoped(exact), scoped(candidates), final]);
+    expect(
+      searchCalls().map(({ request }) => [...new URL(request.url).searchParams.values()].slice(1)),
+    ).toEqual([
+      ['true', 'bestmatch', '2', '1'],
+      ['true', 'newest', '1', '25'],
+      ['true', 'bestmatch', '2', '1'],
+    ]);
+    expect(wire.structuredContent).toMatchObject({
+      effectiveQuery: final,
+      total: 3,
+      page: 2,
+      next_page: 3,
+      hits: [{ recid: '16951138' }],
+      facets: { access_status: [{ id: 'open', count: 3 }] },
+    });
+    expect(JSON.stringify(wire.content)).toContain('16951138');
+    expect(JSON.stringify(wire.content)).toContain('3 matches');
+  });
+
+  it.each([25, 26])(
+    'reports only unexamined candidates at a total of %i, including on cache hits',
+    async (total) => {
+      const rows = Array.from({ length: 25 }, (_, i) => ({
+        id: String(i + 1),
+        metadata: { funding: [{ funder, award: { number: 'unrelated' } }] },
+      }));
+      const pages = [
+        hitsBody([{ id: '55' }], 2),
+        hitsBody(rows, total),
+        hitsBody([{ id: '56' }], 2),
+      ];
+      serveSearch(() => pages.shift());
+      for (const page of [1, 1, 2]) {
+        const wire = await runToolContract(searchRecords, { award, size: 1, page });
+        expect(wire.structuredContent).toMatchObject({ effectiveQuery: exact, total: 2 });
+        const partial = 'Checked 25 of 26 custom award candidates';
+        for (const surface of [wire.structuredContent, wire.content]) {
+          expect(JSON.stringify(surface).includes(partial)).toBe(total > 25);
+        }
+      }
+      expect(sentQs()).toEqual([exact, candidates, exact]);
+    },
+  );
+
+  it.each([400, 429, 500])('keeps the exact page on discovery HTTP %i', async (status) => {
+    fm.route({
+      match: onPath('/records'),
+      once: true,
+      respond: () => jsonResponse(hitsBody([{ id: '33' }])),
+    });
+    fm.route({
+      match: onPath('/records'),
+      respond: () => jsonResponse({}, { status, headers: rateHeaders('search', 0, 60) }),
+    });
+    const wire = await runToolContract(searchRecords, { award });
+    expect(wire.structuredContent).toMatchObject({
+      total: 1,
+      effectiveQuery: exact,
+      hits: [{ recid: '33' }],
+      notice: expect.stringContaining('Custom award coverage is unknown'),
+    });
+    expect(JSON.stringify(wire.content)).toContain('Custom award coverage is unknown');
+    expect(sentQs()).toEqual([exact, candidates]);
+  });
+
+  it('retries incomplete discovery without caching the notice or claiming no grant exists', async () => {
+    const pages = [EMPTY_PAGE, {}, hitsBody([custom]), hitsBody([custom])];
+    serveSearch(() => pages.shift());
+    const failed = await runToolContract(searchRecords, { award });
+    expect(failed.structuredContent).toMatchObject({
+      total: 0,
+      effectiveQuery: exact,
+      notice: expect.stringContaining('Custom award coverage is unknown'),
+    });
+    expect(JSON.stringify(failed.content)).not.toContain('No records matched.');
+    const recovered = await runToolContract(searchRecords, { award });
+    expect(recovered.structuredContent).toMatchObject({
+      total: 1,
+      effectiveQuery: `(${exact} OR id:"16951138")`,
+    });
+    expect(recovered.structuredContent).not.toHaveProperty('notice');
+    expect(JSON.stringify(recovered.content)).not.toContain('Custom award coverage is unknown');
+    expect(sentQs()).toEqual([exact, candidates, candidates, `(${exact} OR id:"16951138")`]);
+  });
+
+  it('rejects a malformed primary page instead of inferring zero or running discovery', async () => {
+    serveSearch({ hits: { hits: [] } });
+    const wire = await runToolContract(searchRecords, { award });
+    expect(wire.structuredContent).toMatchObject({
+      error: { code: JsonRpcErrorCode.ServiceUnavailable },
+    });
+    expect(JSON.stringify(wire.content)).toContain('incomplete search page');
+    expect(sentQs()).toEqual([exact]);
+  });
+
+  it.each([
+    ['missing page', {}],
+    ['null hit', { hits: { hits: [null], total: 1 } }],
+    ['missing ID', { hits: { hits: [{}], total: 1 } }],
+    ['negative count', hitsBody([], -1)],
+    ['fractional count', hitsBody([], 0.5)],
+    ['inconsistent count', hitsBody([custom], 0)],
+    ['empty union', EMPTY_PAGE],
+    [
+      'invalid creator',
+      { hits: { hits: [{ id: '1', metadata: { creators: [null] } }], total: 1 } },
+    ],
+    ['invalid facet', hitsBody([custom], 1, { access_status: { buckets: {} } })],
+    [
+      'invalid subtype',
+      hitsBody([custom], 1, {
+        resource_type: { buckets: [{ key: 'image', doc_count: 1, inner: { buckets: [null] } }] },
+      }),
+    ],
+  ])('preserves the exact page on a malformed expanded search (%s)', async (_, invalid) => {
+    const pages = [
+      hitsBody([{ id: '111' }]),
+      hitsBody([custom]),
+      invalid,
+      hitsBody([{ id: '111' }, custom]),
+    ];
+    serveSearch(() => pages.shift());
+    const wire = await runToolContract(searchRecords, { award });
+    expect(wire.structuredContent).toMatchObject({
+      total: 1,
+      effectiveQuery: exact,
+      hits: [{ recid: '111' }],
+      notice: expect.stringContaining('Custom award coverage is unknown'),
+    });
+    expect(JSON.stringify(wire.content)).toContain('Only exact award ID');
+    const retry = await runToolContract(searchRecords, { award });
+    expect(retry.structuredContent).toMatchObject({
+      total: 2,
+      hits: [{ recid: '111' }, { recid: '16951138' }],
+    });
+    expect(JSON.stringify(retry.content)).toContain('16951138');
+    expect(sentQs()).toHaveLength(4);
+  });
+
+  it('propagates caller cancellation during discovery', async () => {
+    const controller = new AbortController();
+    fm.route({ match: onPath('/records'), once: true, respond: () => jsonResponse(EMPTY_PAGE) });
+    fm.route({
+      match: onPath('/records'),
+      respond: (req) => {
+        const pending = hangUntilAborted(req);
+        controller.abort();
+        return pending;
+      },
+    });
+    const wire = await runToolContract(
+      searchRecords,
+      { award },
+      { context: { signal: controller.signal } },
+    );
+    expect(wire.structuredContent).toMatchObject({
+      error: { code: JsonRpcErrorCode.RequestCancelled },
+    });
+    expect(JSON.stringify(wire.content)).toMatch(/abort/i);
+    expect(sentQs()).toEqual([exact, candidates]);
+  });
+
+  it.each([
+    ['R01-GM123456', 'metadata.funding.award.number:"R01-GM123456"'],
+    ['021nxhr62::', 'metadata.funding.award.number:"021nxhr62::"'],
+    ['021nxhr62::1450528::2', 'metadata.funding.award.id:"021nxhr62::1450528::2"'],
+    ['10.3030/101135562.', 'metadata.funding.award.id:"00k4n6c32::101135562."'],
+    ['021nxhr62::***', 'metadata.funding.award.id:"021nxhr62::***"'],
+  ])('keeps the literal award clause for %s', async (award, q) => {
+    serveSearch();
+    const { enrichment } = await call({ award });
+    expect(sentQ()).toBe(q);
+    expect(enrichment.effectiveQuery).toBe(q);
   });
 });
 

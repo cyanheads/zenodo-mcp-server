@@ -7,6 +7,7 @@
 
 import { z } from '@cyanheads/mcp-ts-core';
 import type { RecordLookup } from '@/services/zenodo/types.js';
+import { inline, quoteBlock } from './render.js';
 
 /** Output schema of a deleted record's removal tombstone. */
 export const TombstoneSchema = z
@@ -22,6 +23,16 @@ export const TombstoneSchema = z
       ),
   })
   .describe('Removal tombstone of a deleted record.');
+
+/** Keep the removal note and citation in separate CommonMark blocks. */
+export function renderTombstone(t: z.infer<typeof TombstoneSchema>): string {
+  const lines = [
+    `**Tombstone:** removed ${inline(t.removal_date ?? 'on an unrecorded date')}; reason: ${t.removal_reason ? inline(t.removal_reason) : 'not given'}`,
+  ];
+  if (t.note) lines.push(quoteBlock(t.note, 'Removal note (untrusted):'));
+  if (t.citation_text) lines.push(quoteBlock(t.citation_text, 'Tombstone citation (untrusted):'));
+  return lines.join('\n\n');
+}
 
 /** `miss_kind`, guidance, and (for a deleted record) the tombstone of a record GET that found nothing. */
 export function recordMiss(

@@ -89,6 +89,22 @@ describe('buildSearch', () => {
     expect(buildSearch({ ...base, depositedTo: '2020-12-14' }).q).toBe('created:[* TO 2020-12-14]');
   });
 
+  it('escapes both grant clauses and keeps the verified record group inside the other filters', () => {
+    const filters: SearchFilters = {
+      ...base,
+      award: { field: 'id', value: '03rjhjc18::NE/Y002415/1' },
+      depositedFrom: '2020-02-01',
+    };
+    expect(buildSearch(filters, { funder: '03rjhjc18', number: 'NE/Y002415/1' }).q).toBe(
+      'metadata.funding.funder.id:"03rjhjc18" AND metadata.funding.award.number:"NE/Y002415/1" AND NOT metadata.funding.award.id:"03rjhjc18::NE/Y002415/1" AND created:[2020-02-01 TO *]',
+    );
+    const expanded = buildSearch(filters, { recordIds: ['18364583', '16951138'] });
+    expect(expanded.q).toBe(
+      '(metadata.funding.award.id:"03rjhjc18::NE/Y002415/1" OR id:("18364583" OR "16951138")) AND created:[2020-02-01 TO *]',
+    );
+    expect(querySyntaxError(expanded.q ?? '')).toBeUndefined();
+  });
+
   it('quotes each related identifier before combining its field group with other clauses', () => {
     const quoted = buildSearch({
       ...base,

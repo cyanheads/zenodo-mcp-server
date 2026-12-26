@@ -7,6 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  customAwardKey,
   downloadUrl,
   EUROPEAN_COMMISSION_ROR,
   encodeKeySegments,
@@ -311,6 +312,29 @@ describe('parseFunderRef', () => {
 });
 
 describe('parseAwardRef', () => {
+  it.each([
+    ['01CWQZE88::5R01HL061624-05', '01cwqze88', '5R01HL061624-05'],
+    ['03rjhjc18::NE/Y002415/1', '03rjhjc18', 'NE/Y002415/1'],
+    ['doi:10.3030/101135562', '00k4n6c32', '101135562'],
+    ['<https://dx.doi.org/10.3030/101135562>.', '00k4n6c32', '101135562'],
+  ])('keeps the entire custom grant key for %s', (raw, funder, number) => {
+    expect(customAwardKey(parseAwardRef(raw))).toEqual({ funder, number });
+  });
+
+  it.each([
+    'x::1450528',
+    '021nxhr62::',
+    '10.3030/',
+    '021nxhr62::***',
+    '021nxhr62::1\n2',
+    '10.3030/11.',
+    '021nxhr62::1450528::2',
+    '021nxhr62::aaa" OR foo',
+    '1450528',
+  ])('keeps %j out of custom discovery', (raw) => {
+    expect(customAwardKey(parseAwardRef(raw))).toBeUndefined();
+  });
+
   it('keeps a <ror>::<number> award id, lowercasing the ROR part', () => {
     expect(parseAwardRef('00k4n6c32::101135562')).toEqual({
       field: 'id',

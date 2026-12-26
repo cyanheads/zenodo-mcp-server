@@ -467,7 +467,7 @@ export const readFile = tool('zenodo_read_file', {
       `**Status:** ${result.status} | **MIME type:** ${inline(result.mimetype ?? 'unknown')} | **File size:** ${result.file_size ?? 'unknown'} bytes${result.md5 ? ` | **MD5:** ${inline(result.md5)}` : ''}`,
       `**Offset:** ${result.offset_bytes} | **Bytes returned:** ${result.bytes_returned} | **Has more:** ${result.has_more}${result.next_offset !== undefined ? ` | **Next offset:** ${result.next_offset}` : ''} | **Replacement chars:** ${result.replacement_chars}`,
       `**License:** ${license}${rights.hasTerms ? '\n\n' : ' — '}record ${result.record_url}`,
-      ...(result.copyright ? [quoteBlock(result.copyright, '**Copyright:**')] : []),
+      ...(result.copyright ? [quoteBlock(result.copyright, '**Copyright:**'), ''] : []),
       `**Download:** ${result.download_url}${result.files_access ? ` | **Files access:** ${inline(result.files_access)}` : ''}`,
     ];
     if (result.text !== undefined) {

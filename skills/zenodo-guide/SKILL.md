@@ -4,7 +4,7 @@ description: Find and inspect research artifacts with zenodo_* tools. Use when r
 license: Apache-2.0
 metadata:
   author: "cyanheads"
-  version: "1.1"
+  version: "1.2"
 ---
 
 ## Scope
@@ -24,7 +24,7 @@ Use Zenodo for deposited research datasets, archived software releases, and publ
 ## Gates
 
 1. **Select the release before inspecting its files or producing its citation.** A concept resolves to the latest version. If the task concerns a paper's historical results, inspect the version history and retain the selected version's numeric record ID for subsequent calls. A concept alone does not establish which release the paper used; leave that unresolved when the citation supplies no deciding evidence.
-2. **Establish the funding identity before counting outputs.** Compare a funder's country and ROR identity with the requested organization. Scope award lookup to that funder and check the returned award details. Carry the full award filter value forward: a bare grant number searches by number without identifying its funder.
+2. **Establish the funding identity before counting outputs.** Compare a funder's country and ROR identity with the requested organization. Scope award lookup to that funder and check the returned award details. Use the full award ID or CORDIS DOI to include custom grants with the same funder and number in one funding entry. A bare number searches across funders. Check `notice` before counting. Ambiguous free-text grant numbers can still be missed. If the server checked only part of the candidate set, split the search into disjoint date ranges. If only exact IDs were available, report that limit and retry later.
 3. **Check coverage before claiming completeness.** Discovery searches latest versions by default; decide whether the task counts deposits or releases. Follow returned pages for the relevant search or manifest and cursors for the relevant metadata field. When discovery's total exceeds its reachable set, narrow the search or report the coverage limit instead of calling the reachable set complete.
 4. **Check file access before reporting a missing file.** Check the manifest’s filename filter. Zenodo can refuse to list a public ZIP with HTTP 403 while the ZIP remains downloadable. If either archive tool returns `archive_unavailable`, use the ZIP download URL in the error to inspect it locally, or report that its contents remain uninspected.
 5. **Bound conclusions to the content inspected.** Continue a top-level text file using its returned `next_offset`. When a preview is incomplete and no continuation is supplied, use the file's download link and disclose any content still uninspected. Do not describe a preview as a complete file review while `has_more` remains true.

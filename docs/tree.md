@@ -1,6 +1,6 @@
 # zenodo-mcp-server - Directory Structure
 
-Generated on: 2026-12-03 12:15:54
+Generated on: 2026-12-26 14:55:47
 
 ```text
 zenodo-mcp-server/
@@ -163,12 +163,14 @@ zenodo-mcp-server/
 │   ├── services/
 │   │   └── zenodo/
 │   │       ├── cache.ts
+│   │       ├── custom-awards.ts
 │   │       ├── html-to-text.ts
 │   │       ├── http.ts
 │   │       ├── identifiers.ts
 │   │       ├── normalize.ts
 │   │       ├── query-builder.ts
 │   │       ├── resource-types.ts
+│   │       ├── search-page.ts
 │   │       ├── text-preview.ts
 │   │       ├── types.ts
 │   │       └── zenodo-service.ts
@@ -208,6 +210,7 @@ zenodo-mcp-server/
 │   ├── fuzz/
 │   │   └── tools.fuzz.test.ts
 │   ├── helpers/
+│   │   ├── quoted-text.ts
 │   │   └── zenodo-fixtures.ts
 │   ├── mcp-server/
 │   │   └── tools/
@@ -228,6 +231,7 @@ zenodo-mcp-server/
 │   ├── services/
 │   │   └── zenodo/
 │   │       ├── cache.test.ts
+│   │       ├── custom-awards.test.ts
 │   │       ├── html-to-text.test.ts
 │   │       ├── http.test.ts
 │   │       ├── identifiers.test.ts
@@ -261,6 +265,7 @@ zenodo-mcp-server/
 ├── server.json
 ├── tsconfig.build.json
 ├── tsconfig.json
+├── tsconfig.scripts.json
 └── vitest.config.ts
 ```
 

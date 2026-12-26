@@ -19,7 +19,7 @@ import {
 import { parseRecordRef, recordUrl } from '@/services/zenodo/identifiers.js';
 import type { ZenodoRecord } from '@/services/zenodo/types.js';
 import { getZenodoService } from '@/services/zenodo/zenodo-service.js';
-import { notOnZenodoMiss, recordMiss, TombstoneSchema } from '../record-miss.js';
+import { notOnZenodoMiss, recordMiss, renderTombstone, TombstoneSchema } from '../record-miss.js';
 import { RightSchema, renderRights } from '../record-rights.js';
 import { hasLineBreak, inline, quoteBlock } from '../render.js';
 import { blankToUndefined, enumPreprocess } from '../schema-helpers.js';
@@ -806,11 +806,16 @@ function renderFunding(f: z.infer<typeof FundingSchema>): string[] {
   return lines;
 }
 
-function renderReference(entry: z.infer<typeof ReferenceSchema>): string {
-  const parts = [quoteBlock(entry.reference, 'Reference:')];
-  if (entry.identifier) parts.push(`Identifier: ${escapeMarkdownInline(entry.identifier)}`);
-  if (entry.scheme) parts.push(`Scheme: ${escapeMarkdownInline(entry.scheme)}`);
-  return parts.join('\n');
+function renderReferences(entries: z.infer<typeof ReferenceSchema>[]): string {
+  return entries
+    .map((entry) => {
+      const parts = [quoteBlock(entry.reference, 'Reference:')];
+      if (entry.identifier || entry.scheme) parts.push('');
+      if (entry.identifier) parts.push(`Identifier: ${escapeMarkdownInline(entry.identifier)}`);
+      if (entry.scheme) parts.push(`Scheme: ${escapeMarkdownInline(entry.scheme)}`);
+      return parts.join('\n');
+    })
+    .join('\n\n');
 }
 
 function renderRelated(x: z.infer<typeof RelatedIdentifierSchema>): string {
@@ -883,7 +888,7 @@ function renderWindow(w: Window): string[] {
   if (w.contributors) lines.push(...w.contributors.map(renderPerson));
   if (w.keywords) lines.push(`**Keywords:** ${w.keywords.map(inline).join('; ')}`);
   if (w.funding) lines.push(...w.funding.flatMap(renderFunding));
-  if (w.references) lines.push(...w.references.map(renderReference));
+  if (w.references) lines.push(renderReferences(w.references));
   if (w.related_identifiers) lines.push(...w.related_identifiers.map(renderRelated));
   if (w.communities) lines.push(`**Communities:** ${renderCommunities(w.communities)}`);
   if (w.dates) lines.push(...w.dates.map(renderDate));
@@ -1104,15 +1109,7 @@ export const getRecord = tool('zenodo_get_record', {
     ];
     if (result.miss_kind) lines.push(`**Miss kind:** ${result.miss_kind}`);
     if (result.guidance) lines.push(`**Guidance:** ${inline(result.guidance)}`);
-    const t = result.tombstone;
-    if (t) {
-      lines.push(
-        `**Tombstone:** removed ${inline(t.removal_date ?? 'on an unrecorded date')}; reason: ${t.removal_reason ? inline(t.removal_reason) : 'not given'}`,
-      );
-      if (t.note) lines.push(quoteBlock(t.note, 'Removal note (untrusted):'));
-      if (t.citation_text)
-        lines.push(quoteBlock(t.citation_text, 'Tombstone citation (untrusted):'));
-    }
+    if (result.tombstone) lines.push(renderTombstone(result.tombstone));
 
     const r = result.record;
     if (r) {
@@ -1150,9 +1147,11 @@ export const getRecord = tool('zenodo_get_record', {
         `**Access:** ${inline(a.status)}${a.record ? `, record ${inline(a.record)}` : ''}${a.files ? `, files ${inline(a.files)}` : ''}; embargo active: ${a.embargo_active}${a.embargo_until ? `, until ${inline(a.embargo_until)}` : ''}${a.embargo_reason ? `, reason: ${inline(a.embargo_reason)}` : ''}`,
       );
       if (r.rights.length) {
-        lines.push(`**Rights:** ${renderRights(r.rights).text}`);
+        const rights = renderRights(r.rights);
+        lines.push(`**Rights:** ${rights.text}`);
+        if (rights.hasTerms) lines.push('');
       }
-      if (r.copyright) lines.push(quoteBlock(r.copyright, '**Copyright:**'));
+      if (r.copyright) lines.push(quoteBlock(r.copyright, '**Copyright:**'), '');
       if (r.stats) {
         const s = r.stats;
         lines.push(
@@ -1199,11 +1198,7 @@ export const getRecord = tool('zenodo_get_record', {
       }
 
       if (r.references)
-        lines.push(
-          '',
-          `### References (${r.reference_count})`,
-          ...r.references.map(renderReference),
-        );
+        lines.push('', `### References (${r.reference_count})`, renderReferences(r.references));
       if (r.description) {
         lines.push(
           '',

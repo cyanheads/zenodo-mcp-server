@@ -16,6 +16,7 @@ import {
 } from '@cyanheads/mcp-ts-core/errors';
 import { getServerConfig } from '@/config/server-config.js';
 import { TtlLruCache } from './cache.js';
+import { type CustomAwards, verifyCustomAwards } from './custom-awards.js';
 import {
   CONTENT_ATTEMPT_MS,
   discardBody,
@@ -28,6 +29,7 @@ import {
   type ZenodoRequest,
 } from './http.js';
 import {
+  customAwardKey,
   downloadUrl,
   encodeKeySegments,
   type FunderRef,
@@ -49,11 +51,13 @@ import {
   opt,
 } from './normalize.js';
 import {
+  type BuiltSearch,
   buildSearch,
   escapeVocabularyQuery,
   quoteValue,
   type SearchFilters,
 } from './query-builder.js';
+import { SearchResponseSchema } from './search-page.js';
 import type {
   CitationStyle,
   CommunityEntry,
@@ -160,16 +164,21 @@ function filePath(recid: string, key: string, ...rest: string[]): string {
   return `/records/${recid}/files/${[key, ...rest].map(encodeKeySegments).join('/')}`;
 }
 
-/** A search page plus the exact `q` that was sent. */
-export type SearchResult = SearchPage & { q?: string };
+/** One anonymous search page bounds both candidate work and the final ID clause. */
+const AWARD_CANDIDATE_SIZE = 25;
+
+/** A search page and its exact query. Coverage applies only to custom awards. */
+export type SearchResult = SearchPage & {
+  q?: string;
+  customCoverage?: 'unavailable' | Pick<CustomAwards, 'checked' | 'total'>;
+};
 
 /** Outcome of resolving a non-Zenodo DOI through search. */
 export type DoiResolution = { record: ZenodoRecord; status: 'found' } | { status: 'not_on_zenodo' };
 
 /** A resolved record, a recid lookup outcome, or an unmatched DOI. */
 type RecordResolution =
-  | (RecordLookup & { recid: string; latestOf?: string })
-  | { status: 'not_on_zenodo'; doi: string };
+  (RecordLookup & { recid: string; latestOf?: string }) | { status: 'not_on_zenodo'; doi: string };
 
 /** Zenodo REST API client with process-local caching. */
 export class ZenodoService {
@@ -188,19 +197,85 @@ export class ZenodoService {
 
   /** Record search (search bucket). Only allowlisted params reach the URL. */
   async searchRecords(filters: SearchFilters, ctx: Context): Promise<SearchResult> {
-    const built = buildSearch(filters);
+    const deadlineAtMs = Date.now() + LADDER_DEADLINE_MS;
+    // Secure the exact page before optional work can spend the last rate-limit slot.
+    const exact = await this.#searchPage(buildSearch(filters), ctx, deadlineAtMs);
+    const key = filters.award && customAwardKey(filters.award);
+    if (!key) return exact;
+
+    const candidates = buildSearch(
+      { ...filters, page: 1, size: AWARD_CANDIDATE_SIZE, sort: 'newest' },
+      key,
+    );
+    const cacheKey = `custom-awards/${JSON.stringify(candidates.params)}`;
+    try {
+      let verified = this.#cache.get<CustomAwards>(cacheKey);
+      if (!verified) {
+        const raw = await this.#http.request(
+          this.#jsonRequest(
+            '/records',
+            RDM,
+            'search',
+            'search',
+            [200],
+            'customAwards',
+            candidates.params,
+          ),
+          (res) => readJson<unknown>(res),
+          ctx,
+          deadlineAtMs,
+        );
+        verified = verifyCustomAwards(raw, key);
+        if (!verified) return { ...exact, customCoverage: 'unavailable' };
+        this.#cache.set(cacheKey, verified, MINUTE);
+      }
+      const { recordIds, checked, total } = verified;
+      const page = recordIds.length
+        ? await this.#searchPage(buildSearch(filters, { recordIds }), ctx, deadlineAtMs, exact)
+        : exact;
+      return checked < total ? { ...page, customCoverage: { checked, total } } : page;
+    } catch (error) {
+      ctx.signal.throwIfAborted();
+      // The caller's original query succeeded. Only the server-built searches are optional.
+      if (
+        !isUpstreamUnavailable(error) &&
+        !(
+          error instanceof McpError &&
+          (error.code === JsonRpcErrorCode.RateLimited || error.data?.status !== undefined)
+        )
+      )
+        throw error;
+      return { ...exact, customCoverage: 'unavailable' };
+    }
+  }
+
+  async #searchPage(
+    built: BuiltSearch,
+    ctx: Context,
+    deadlineAtMs: number,
+    exact?: SearchResult,
+  ): Promise<SearchResult> {
     const cacheKey = `search/${JSON.stringify(built.params)}`;
     const cached = this.#cache.get<SearchResult>(cacheKey);
-    if (cached) return cached;
+    // Adding an OR clause cannot shrink the original page or its total.
+    const coversExact = (total: number, shown: number) =>
+      !exact || (total >= exact.total && shown >= exact.hits.length);
+    if (cached && coversExact(cached.total, cached.hits.length)) return cached;
 
-    const raw = await this.#http.request(
+    const response = await this.#http.request(
       this.#jsonRequest('/records', RDM, 'search', 'search', [200], 'searchRecords', built.params),
-      (res) => readJson<RawSearchResponse>(res),
+      (res) => readJson<unknown>(res),
       ctx,
+      deadlineAtMs,
     );
+    const parsed = SearchResponseSchema.safeParse(response);
+    if (!parsed.success || !coversExact(parsed.data.hits.total, parsed.data.hits.hits.length)) {
+      throw serviceUnavailable('Zenodo returned an incomplete search page.');
+    }
+    const raw = parsed.data;
     const result: SearchResult = {
-      total: raw.hits?.total ?? 0,
-      hits: (raw.hits?.hits ?? []).map(normalizeSearchHit),
+      total: raw.hits.total,
+      hits: raw.hits.hits.map(normalizeSearchHit),
       facets: normalizeFacets(raw.aggregations),
       ...(built.q ? { q: built.q } : {}),
     };

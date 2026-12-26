@@ -281,6 +281,21 @@ export const EUROPEAN_COMMISSION_ROR = '00k4n6c32';
 /** How an award reference filters: by full award id, or by grant number alone. */
 export type AwardRef = { field: 'id'; value: string } | { field: 'number'; value: string };
 
+/** The funder and literal number to check within a single funding entry. */
+export interface CustomAwardKey {
+  funder: string;
+  number: string;
+}
+
+/** Only literal grant numbers can identify an unlinked award. Keep other IDs exact-only. */
+export function customAwardKey(award: AwardRef): CustomAwardKey | undefined {
+  if (award.field !== 'id') return;
+  const [funder, number, extra] = award.value.split('::', 3);
+  if (!funder || !ROR_ID.test(funder) || !number || extra !== undefined) return;
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} ._/-]*$/u.test(number) || !/[\p{L}\p{N}]$/u.test(number)) return;
+  return { funder, number };
+}
+
 /**
  * Parses an award reference: `<funder-ror>::<number>`, a CORDIS award DOI
  * (`10.3030/<n>` → European Commission), or a bare grant number.

@@ -349,7 +349,7 @@ export const searchRecords = tool('zenodo_search_records', {
     award: z
       .preprocess(blankToUndefined, z.string().max(200).optional())
       .describe(
-        'One grant: an award id <funder-ror>::<number> (00k4n6c32::101135562), a bare grant number, or a CORDIS award DOI (10.3030/101135562). Find ids with zenodo_lookup_vocabulary (vocabulary: awards).',
+        'One grant. An award id <funder-ror>::<number> (00k4n6c32::101135562) or CORDIS DOI (10.3030/101135562) also checks up to 25 custom candidates for the same funder and number in one entry. Free-text numbers may be missed. Check notice for incomplete coverage. A bare number searches across funders. Find ids with zenodo_lookup_vocabulary (vocabulary: awards).',
       ),
     creator_orcid: z
       .preprocess(
@@ -492,7 +492,7 @@ export const searchRecords = tool('zenodo_search_records', {
       .string()
       .optional()
       .describe(
-        'Guidance on plain-text fallback or a regular expression opened inside a word, empty results, the 10,000-result window, the 25-per-call size cap, or further pages.',
+        'Guidance on plain-text fallback or a regular expression opened inside a word, custom award coverage, empty results, the 10,000-result window, the 25-per-call size cap, or further pages.',
       ),
   },
   errors: [
@@ -751,8 +751,18 @@ export const searchRecords = tool('zenodo_search_records', {
     if (resolvedCommunitySlug) {
       notice.push(`Resolved the community title to slug "${resolvedCommunitySlug}".`);
     }
+    const coverage = result.customCoverage;
+    if (coverage === 'unavailable') {
+      notice.push(
+        'Only exact award ID matches are shown. Custom award coverage is unknown. Retry later.',
+      );
+    } else if (coverage) {
+      notice.push(
+        `Checked ${coverage.checked} of ${coverage.total} custom award candidates. Narrow the search to check the rest.`,
+      );
+    }
     if (total === 0) {
-      notice.push('No records matched.');
+      notice.push(coverage ? 'No records matched the verified search.' : 'No records matched.');
       const narrowing = (
         [
           ['resource_type', input.resource_type],

@@ -21,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { listVersions } from '@/mcp-server/tools/definitions/list-versions.tool.js';
 import type { RawRecord } from '@/services/zenodo/types.js';
 import { disposeZenodoService, initZenodoService } from '@/services/zenodo/zenodo-service.js';
+import { quotedText } from '../../../helpers/quoted-text.js';
 import {
   contractFailure,
   fixture,
@@ -765,6 +766,11 @@ describe('zenodo_list_versions — format()', () => {
     expect(text).toContain('**Tombstone:** removed 2026-09-11T10:30:41.939980+00:00; reason: spam');
     expect(text).toContain('Removal note (untrusted):\n> User was blocked');
     expect(text).toContain('Tombstone citation (untrusted):\n> Doe, J. (2026).');
+    expect(quotedText(text)).toEqual([
+      'User was blocked',
+      'Doe, J. (2026). A removed spam deposit. Zenodo. https://doi.org/10.5281/zenodo.22705918',
+    ]);
+    expect(text).toContain('**Page:** 1 | **Size:** 25');
   });
 
   it('keeps depositor-supplied version labels and titles inside their slot', async () => {
