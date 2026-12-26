@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.3.1](changelog/0.3.x/0.3.1.md) — 2026-12-26
+
+Grant searches include verified custom awards, and Markdown keeps quoted metadata separate from the fields that follow.
+
 ## [0.3.0](changelog/0.3.x/0.3.0.md) — 2026-12-03 · ⚠️ Breaking
 
 Verify Zenodo record identifiers and retrieve deposited references.
